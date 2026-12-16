@@ -1,6 +1,6 @@
 {
   "name": "boethos",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Local-first Windows work assistant: 4B brain + 0.8B hands",
