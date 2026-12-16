@@ -1443,6 +1443,15 @@ label.pop-row{cursor:pointer}
       </div>
 
       <div class="field">
+        <label class="field-label" for="optUiLang">界面语言</label>
+        <select class="text-input" id="optUiLang" aria-label="界面语言">
+          <option value="zh-CN">简体中文</option>
+          <option value="en">English</option>
+        </select>
+        <p class="field-note">只切换界面文案，不会翻译对话内容与模型回复。切换后页面会重新加载。</p>
+      </div>
+
+      <div class="field">
         <span class="field-label" id="lblSize">字号</span>
         <div class="seg" role="group" aria-labelledby="lblSize">
           <button type="button" data-size-val="s" aria-pressed="false">小</button>
@@ -1591,6 +1600,7 @@ label.pop-row{cursor:pointer}
   <div class="sr-only" id="live" aria-live="polite"></div>
 </div>
 
+<script src="/i18n-en.js"></script>
 <script>
 "use strict";
 
@@ -1614,7 +1624,7 @@ const MODELS = {
 };
 const DEFAULT_SETTINGS = {
   theme: "light", size: "m", accent: "huang", stream: true, endpoint: "", model: "boethos-local", routingVersion: 1,
-  permission: "standard", thinking: "off", compress: false, motion: true, research: false, work: false, workAccent: "huang", autoComputerUse: false, skills: [], plugins: []
+  permission: "standard", thinking: "off", compress: false, motion: true, research: false, work: false, workAccent: "huang", autoComputerUse: false, uiLang: "zh-CN", skills: [], plugins: []
 };
 const PERMISSIONS = ["read", "standard", "full", "auto"];
 const THINKING = ["off", "low", "medium", "high"];
@@ -1763,7 +1773,7 @@ function normalizeConv(c) {
   })) : [];
   return {
     id: c.id || uid(),
-    title: typeof c.title === "string" && c.title.trim() ? c.title : "新会话",
+    title: typeof c.title === "string" && c.title.trim() ? c.title : defaultChatTitle(),
     pinned: !!c.pinned,
     created: Number(c.created) || Date.now(),
     updated: Number(c.updated) || Date.now(),
@@ -1998,6 +2008,110 @@ function effectiveDark() {
   return t === "dark" || (t === "auto" && mqDark.matches);
 }
 
+/* ================= i18n（界面语言 zh-CN / en） ================= */
+function uiLang() {
+  const q = new URLSearchParams(location.search).get("lang");
+  if (q === "en") return "en";
+  if (q === "zh" || q === "zh-CN") return "zh-CN";
+  return store.settings.uiLang === "en" ? "en" : "zh-CN";
+}
+
+function defaultChatTitle() {
+  return uiLang() === "en" ? "New chat" : "新会话";
+}
+
+let i18nInstalled = false;
+function installI18n() {
+  if (i18nInstalled) return;
+  i18nInstalled = true;
+  document.documentElement.lang = uiLang() === "en" ? "en" : "zh-CN";
+  if (uiLang() !== "en") return;
+  const dict = window.BOETHOS_I18N_EN || {};
+  const rawPatterns = Array.isArray(window.BOETHOS_I18N_EN_PATTERNS) ? window.BOETHOS_I18N_EN_PATTERNS : [];
+  const patterns = [];
+  for (const p of rawPatterns) {
+    try { patterns.push([new RegExp(p[0], p[1] || ""), p[2] || ""]); } catch (e) { }
+  }
+  // 只翻译界面外框/控件，不翻译用户与模型正文、工具参数/摘要、文件名、会话标题、任务标题。
+  const SKIP = "script, style, noscript, code, pre, .md, .bubble, .think-md, .t-arg, .t-detail, .t-shots, .trace-last, .obs-sum, .job-title, .job-meta, .chip-name, .attach-name, [data-no-i18n]";
+  const ATTRS = ["placeholder", "title", "aria-label"];
+  function lookup(text) {
+    const norm = String(text || "").replace(/\s+/g, " ").trim();
+    if (!norm || !/[\u4e00-\u9fff]/.test(norm)) return null;
+    if (Object.prototype.hasOwnProperty.call(dict, norm)) return dict[norm];
+    for (const [re, repl] of patterns) {
+      if (re.test(norm)) return norm.replace(re, repl);
+    }
+    return null;
+  }
+  function translateRaw(raw) {
+    const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(String(raw == null ? "" : raw));
+    if (!m) return null;
+    const core = m[2];
+    if (!core || !/[\u4e00-\u9fff]/.test(core)) return null;
+    const out = lookup(core);
+    if (out == null || out === core) return null;
+    return m[1] + out + m[3];
+  }
+  function skipped(el) {
+    if (!el || !el.closest) return false;
+    // 消息正文不翻译；但正文代码块里的复制按钮属于 UI，允许翻译。
+    if (el.closest("button") && (el.closest(".md") || el.closest(".bubble"))) return false;
+    return !!el.closest(SKIP);
+  }
+  function walk(node) {
+    if (!node) return;
+    if (node.nodeType === 3) {
+      if (skipped(node.parentElement)) return;
+      const next = translateRaw(node.nodeValue);
+      if (next !== null) node.nodeValue = next;
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    if (skipped(node)) return;
+    for (const a of ATTRS) {
+      if (node.hasAttribute && node.hasAttribute(a)) {
+        const v = node.getAttribute(a);
+        if (v && /[\u4e00-\u9fff]/.test(v)) {
+          const out = lookup(v);
+          if (out != null && out !== v) node.setAttribute(a, out);
+        }
+      }
+    }
+    for (const child of node.childNodes) walk(child);
+  }
+  walk(document.body);
+  let scheduled = false;
+  const queue = [];
+  const flush = () => {
+    scheduled = false;
+    const muts = queue.splice(0, queue.length);
+    for (const m of muts) {
+      try {
+        if (m.type === "childList") { for (const n of m.addedNodes) walk(n); }
+        else if (m.type === "characterData") walk(m.target);
+        else if (m.type === "attributes" && m.target && m.target.nodeType === 1) {
+          if (skipped(m.target)) continue;
+          const v = m.target.getAttribute(m.attributeName);
+          if (v && /[\u4e00-\u9fff]/.test(v)) {
+            const out = lookup(v);
+            if (out != null && out !== v) m.target.setAttribute(m.attributeName, out);
+          }
+        }
+      } catch (e) { }
+    }
+  };
+  try {
+    new MutationObserver((muts) => {
+      for (const m of muts) queue.push(m);
+      if (scheduled) return;
+      scheduled = true;
+      if (window.requestAnimationFrame) window.requestAnimationFrame(flush);
+      else window.setTimeout(flush, 0);
+    }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+  } catch (e) { }
+}
+
 function applySettings() {
   document.documentElement.dataset.theme = store.settings.theme;
   document.documentElement.dataset.size = store.settings.size;
@@ -2012,6 +2126,9 @@ function applySettings() {
   $("#optStream").checked = !!store.settings.stream;
   $("#optReduceMotion").checked = store.settings.motion === false;
   $("#optEndpoint").value = store.settings.endpoint || "";
+  const uiLangSel = $("#optUiLang");
+  if (uiLangSel) uiLangSel.value = uiLang();
+  document.documentElement.lang = uiLang() === "en" ? "en" : "zh-CN";
   modelSelect.value = MODELS[store.settings.model] ? store.settings.model : "boethos-local";
   const permSelect = $("#permSelect"), thinkSelect = $("#thinkSelect"), permDot = $("#permDot");
   if (permSelect) permSelect.value = store.settings.permission;
@@ -2468,7 +2585,7 @@ function setActive(id) {
 function newConversation() {
   const c = {
     id: uid(),
-    title: "新会话",
+    title: defaultChatTitle(),
     pinned: false,
     created: Date.now(),
     updated: Date.now(),
@@ -2534,7 +2651,8 @@ function deleteConversation(cv) {
 /* ================= 顶栏 ================= */
 function renderTopbar() {
   const c = activeConv();
-  const val = c ? c.title : "";
+  let val = c ? c.title : "";
+  if (val === "新会话" && uiLang() === "en") val = "New chat";
   if (document.activeElement !== titleInput) titleInput.value = val;
   titleInput.disabled = !c;
 }
@@ -3134,7 +3252,7 @@ function fmtSize(n) {
 function ensureConversation() {
   let c = activeConv();
   if (!c) {
-    c = { id: uid(), title: "新会话", pinned: false, created: Date.now(), updated: Date.now(), messages: [] };
+    c = { id: uid(), title: defaultChatTitle(), pinned: false, created: Date.now(), updated: Date.now(), messages: [] };
     store.convs.unshift(c);
     store.ui.activeId = c.id;
   }
@@ -3151,8 +3269,8 @@ function send() {
   const userMsg = { id: uid(), role: "user", ts: Date.now(), content: text, files: files };
   conv.messages.push(userMsg);
 
-  if (conv.title === "新会话" || !conv.title) {
-    const base = text || files[0] || "新会话";
+  if (conv.title === "新会话" || conv.title === "New chat" || !conv.title) {
+    const base = text || files[0] || defaultChatTitle();
     conv.title = base.replace(/\s+/g, " ").slice(0, 22);
   }
   conv.updated = Date.now();
@@ -3495,6 +3613,14 @@ $("#optAutoHelp").addEventListener("change", (e) => {
 $("#optCompress").addEventListener("change", (e) => {
   store.settings.compress = e.target.checked;
   persist();
+});
+const optUiLangEl = $("#optUiLang");
+if (optUiLangEl) optUiLangEl.addEventListener("change", (e) => {
+  store.settings.uiLang = e.target.value === "en" ? "en" : "zh-CN";
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ convs: store.convs, settings: store.settings, ui: store.ui }));
+  } catch (err) { }
+  location.reload();
 });
 
 
@@ -3999,8 +4125,8 @@ titleInput.addEventListener("blur", () => {
   const c = activeConv();
   if (!c) return;
   if (!titleInput.value.trim()) {
-    c.title = "新会话";
-    titleInput.value = "新会话";
+    c.title = defaultChatTitle();
+    titleInput.value = defaultChatTitle();
   } else {
     c.title = titleInput.value.trim();
   }
@@ -4044,6 +4170,7 @@ document.addEventListener("keydown", (e) => {
 /* ================= 启动 ================= */
 (function boot() {
   applySettings();
+  installI18n();
   if (new URLSearchParams(location.search).has("new")) {
     store.ui.activeId = null;
     persist();
