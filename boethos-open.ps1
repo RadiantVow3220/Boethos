@@ -42,11 +42,16 @@ if ($before[11434] -eq 0) {
   }
 }
 
-# 记录本次新增的端口进程（与旧记录合并，按 PID 去重；服务端退出时读取此文件停止服务）。
+# 记录本次使用的端口进程（与旧记录合并，按 PID 去重；服务端退出时读取此文件停止服务）。
+# 11710/11711/11714/8787 是 boethos 自己的端口：即使启动前已在运行也纳入（例如上一次没清理干净、
+# 开机自启或快速双击启动器造成的竞态），保证关窗后不会留下 llama-server。
+# 11434 可能被其它应用共用，只记录本次由无到有启动的 Ollama。
+$adoptPorts = @(11711, 11710, 11714, 8787)
 $owned = @()
 foreach ($p in $ports) {
   $cur = Get-PortPid $p
-  if ($cur -ne 0 -and $before[$p] -eq 0) {
+  if ($cur -eq 0) { continue }
+  if (($adoptPorts -contains $p) -or $before[$p] -eq 0) {
     $proc = Get-Process -Id $cur -ErrorAction SilentlyContinue
     $owned += [pscustomobject]@{ pid = $cur; port = $p; name = if ($proc) { $proc.ProcessName } else { '' } }
   }
