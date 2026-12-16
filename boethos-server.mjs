@@ -7,9 +7,10 @@
 //   BOETHOS_UPSTREAM  上游（默认 http://127.0.0.1:11711/v1/chat/completions，4B）
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { runAgent } from './agent-core.mjs';
 import { route, registry } from './model-router.mjs';
 import { runAuxiliary, specialist, consult } from './agent-auxiliary.mjs';
@@ -34,6 +35,72 @@ const HANDS_URL = CFG_HANDS;
 const tuneUrl = (options) => (ROUTING && options && String(options.mode || '') === 'work' ? TUNED_UPSTREAM : UPSTREAM);
 const decideFor = (options, signal) => (prompt, mt, schema) => brainOnce(prompt, mt, { url: tuneUrl(options), schema, signal });
 const running = new Map();
+
+/* ================= 界面生命周期（仅由 boethos-open.ps1 启动时启用） =================
+ * 启动器设置 BOETHOS_LIFECYCLE=1 并写入 BOETHOS_LIFECYCLE_STATE（本次启动的服务 PID）。
+ * UI 打开时连一条 EventSource /api/ui/lifetime；窗口关闭后最后一条连接断开，
+ * 等待宽限期（默认 8 秒，允许刷新/重连）后停止本次启动的 llama-server/Ollama 等并退出。
+ * 手动直接运行 node boethos-server.mjs 时不受影响（保持常驻）。
+ */
+const LIFECYCLE = process.env.BOETHOS_LIFECYCLE === '1';
+const LIFECYCLE_STATE = process.env.BOETHOS_LIFECYCLE_STATE || path.join(os.tmpdir(), 'boethos-lifecycle.json');
+const LIFECYCLE_GRACE_MS = Math.max(1000, Math.min(120000, Number(process.env.BOETHOS_LIFECYCLE_GRACE_MS) || 8000));
+const uiClients = new Set();
+let uiSeen = false;
+let shutdownTimer = null;
+let shuttingDown = false;
+let serverRef = null;
+
+function stopOwnedProcesses() {
+  if (!LIFECYCLE) return;
+  let list = [];
+  try {
+    const j = JSON.parse(fs.readFileSync(LIFECYCLE_STATE, 'utf8'));
+    list = Array.isArray(j) ? j : (Array.isArray(j && j.owned) ? j.owned : []);
+  } catch { }
+  for (const item of list) {
+    const pid = typeof item === 'number' ? item : Number(item && item.pid);
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
+    try {
+      if (process.platform === 'win32') execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 8000 });
+      else process.kill(pid, 'SIGTERM');
+    } catch { }
+  }
+  try { fs.unlinkSync(LIFECYCLE_STATE); } catch { }
+}
+
+function shutdownForLifecycle(reason) {
+  if (!LIFECYCLE || shuttingDown) return;
+  shuttingDown = true;
+  if (shutdownTimer) { clearTimeout(shutdownTimer); shutdownTimer = null; }
+  for (const r of uiClients) { try { r.end(); } catch { } }
+  uiClients.clear();
+  try { stopOwnedProcesses(); } catch { }
+  try { if (serverRef) serverRef.close(); } catch { }
+  setTimeout(() => process.exit(0), 150);
+}
+
+function scheduleLifecycleShutdown() {
+  if (!LIFECYCLE || shuttingDown || !uiSeen || uiClients.size > 0 || shutdownTimer) return;
+  shutdownTimer = setTimeout(() => {
+    shutdownTimer = null;
+    if (uiClients.size === 0) shutdownForLifecycle('ui-closed');
+  }, LIFECYCLE_GRACE_MS);
+}
+
+if (LIFECYCLE) {
+  // 兜底：启动后长时间没有任何界面连上（如浏览器启动失败），也停止本次服务，避免僵尸进程。
+  setTimeout(() => {
+    if (!uiSeen && !shuttingDown) {
+      console.log('boethos lifecycle: no UI connected, stopping');
+      shutdownForLifecycle('no-ui');
+    }
+  }, Math.max(15000, Number(process.env.BOETHOS_LIFECYCLE_START_TIMEOUT_MS) || 90000)).unref();
+  try {
+    process.on('SIGINT', () => shutdownForLifecycle('sigint'));
+    process.on('SIGTERM', () => shutdownForLifecycle('sigterm'));
+  } catch { }
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -719,6 +786,37 @@ setTimeout(() => { taskTick().catch(() => { }); }, 500);
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname.startsWith('/shots/') && req.method === 'GET') return serveShot(res, url.pathname);
+  if (url.pathname === '/api/ui/lifetime' && req.method === 'GET') {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store, no-transform',
+      'connection': 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    try { if (req.socket) { req.socket.setTimeout(0); req.socket.setNoDelay && req.socket.setNoDelay(true); } } catch { }
+    try { if (res.setTimeout) res.setTimeout(0); } catch { }
+    uiClients.add(res);
+    uiSeen = true;
+    if (shutdownTimer) { clearTimeout(shutdownTimer); shutdownTimer = null; }
+    try { res.write(': connected\n\n'); } catch { }
+    const hb = setInterval(() => { try { res.write(': ping\n\n'); } catch { } }, 15000);
+    if (hb.unref) hb.unref();
+    let dropped = false;
+    const drop = () => {
+      if (dropped) return;
+      dropped = true;
+      clearInterval(hb);
+      uiClients.delete(res);
+      if (LIFECYCLE && uiClients.size === 0) scheduleLifecycleShutdown();
+    };
+    res.on('close', drop);
+    res.on('error', drop);
+    try { if (res.socket) res.socket.on('close', drop); } catch { }
+    return;
+  }
+  if (url.pathname === '/api/ui/status' && req.method === 'GET') {
+    return json(res, 200, { ok: true, active: uiClients.size, everConnected: uiSeen, lifecycle: LIFECYCLE, graceMs: LIFECYCLE_GRACE_MS });
+  }
   if (url.pathname === '/api/brains' && req.method === 'GET') {
     return specialist.status().then(deep => json(res, 200, {ok:true, routing:ROUTING, deep,
       roles:Object.fromEntries(Object.entries(registry).map(([role, item]) => [role, item.model]))}));
@@ -729,7 +827,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/health') {
     let taskStats = {};
     try { taskStats = Tasks.stats(); } catch { }
-    return json(res, 200, { ok: true, upstream: UPSTREAM, tunedUpstream: TUNED_UPSTREAM, routing: ROUTING, time: new Date().toISOString(), tasks: taskStats });
+    return json(res, 200, { ok: true, upstream: UPSTREAM, tunedUpstream: TUNED_UPSTREAM, routing: ROUTING, lifecycle: LIFECYCLE, uiClients: uiClients.size, time: new Date().toISOString(), tasks: taskStats });
   }
   if (url.pathname === '/api/skills') {
     if (req.method !== 'GET') return json(res, 405, { error: 'GET only' });
@@ -834,6 +932,7 @@ const server = http.createServer((req, res) => {
   return serveStatic(req, res);
 });
 
+serverRef = server;
 server.listen(PORT, HOST, () => {
   console.log(`boethos server  http://${HOST}:${PORT}  upstream=${UPSTREAM}`);
 });

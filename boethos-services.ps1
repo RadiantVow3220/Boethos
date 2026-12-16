@@ -23,6 +23,25 @@ function Test-UiService {
     return ($r.StatusCode -eq 200)
   } catch { return $false }
 }
+# 用 .NET Process.Start（UseShellExecute=false）启动后台进程：
+# 不经过 ShellExecute，窗口脚本/后台任务里也不会被 Start-Process 卡住；子进程继承当前环境变量。
+function Start-Detached {
+  param([string]$FilePath, [string]$Arguments = '', [string]$WorkingDirectory = '')
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $FilePath
+  $psi.Arguments = $Arguments
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $psi.WindowStyle = 'Hidden'
+  if ($WorkingDirectory) { $psi.WorkingDirectory = $WorkingDirectory }
+  try {
+    [System.Diagnostics.Process]::Start($psi) | Out-Null
+    return $true
+  } catch {
+    Write-Warning ('启动失败：' + $FilePath + ' — ' + $_.Exception.Message)
+    return $false
+  }
+}
 function Start-Llama {
   param([string]$Model, [int]$Port, [int]$Ctx, [int]$Tries)
   $slots = if ($Port -eq $handsPort) { 3 } else { 1 }
@@ -30,7 +49,7 @@ function Start-Llama {
   if ($Port -eq $tunedPort -and $env:BOETHOS_QWEN4_ENABLED -ne '0' -and $env:BOETHOS_ROUTING -ne '0') {
     $llamaArgs += @('--sleep-idle-seconds', '20')
   }
-  Start-Process -FilePath $llama -ArgumentList $llamaArgs -WindowStyle Hidden
+  [void](Start-Detached $llama ($llamaArgs -join ' ') $root)
   for ($i = 0; $i -lt $Tries; $i++) {
     Start-Sleep -Milliseconds 500
     if (Test-Port $Port) { return $true }
@@ -57,7 +76,10 @@ if ($env:BOETHOS_ROUTING -ne '0' -and $env:BOETHOS_QWEN4_ENABLED -ne '0' -and
   if (Test-Path -LiteralPath $startQwen -PathType Leaf) {
     try { $null = Invoke-RestMethod 'http://127.0.0.1:11434/api/version' -TimeoutSec 2 }
     catch {
-      try { Start-Process -FilePath $startQwen -WindowStyle Hidden }
+      try {
+        $comspec = if ($env:ComSpec) { $env:ComSpec } else { 'cmd.exe' }
+        [void](Start-Detached $comspec ('/d /s /c "' + $startQwen + '"') '')
+      }
       catch { Write-Warning 'Optional Qwen4 service unavailable' }
     }
   }
@@ -66,7 +88,9 @@ if ($env:BOETHOS_ROUTING -ne '0' -and $env:BOETHOS_QWEN4_ENABLED -ne '0' -and
 if (-not (Test-UiService)) {
   $env:BOETHOS_UPSTREAM = "http://127.0.0.1:$llamaPort/v1/chat/completions"
   $env:BOETHOS_TUNED_UPSTREAM = if ($tunedOk) { "http://127.0.0.1:$tunedPort/v1/chat/completions" } else { $env:BOETHOS_UPSTREAM }
-  Start-Process -FilePath 'node' -ArgumentList "`"$root\boethos-server.mjs`"" -WindowStyle Hidden
+  $nodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source
+  if (-not $nodeExe) { $nodeExe = 'node' }
+  [void](Start-Detached $nodeExe ('"' + $root + '\boethos-server.mjs"') $root)
   for ($i = 0; $i -lt 40; $i++) {
     Start-Sleep -Milliseconds 250
     if (Test-UiService) { break }

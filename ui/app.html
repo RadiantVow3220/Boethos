@@ -4171,6 +4171,12 @@ document.addEventListener("keydown", (e) => {
 (function boot() {
   applySettings();
   installI18n();
+  // 告诉本地服务界面已打开（EventSource 长连接）：窗口关闭后服务会等待最后一条连接断开再停止本次启动的服务。
+  try {
+    if ((location.protocol === "http:" || location.protocol === "https:") && typeof EventSource !== "undefined") {
+      window.__boethosUiLifetime = new EventSource("/api/ui/lifetime");
+    }
+  } catch (e) { }
   if (new URLSearchParams(location.search).has("new")) {
     store.ui.activeId = null;
     persist();

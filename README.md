@@ -50,6 +50,8 @@
 
 **界面语言**：设置（右上角齿轮）→ 界面语言 → `简体中文` / `English`。切换后页面自动重新加载；只翻译界面控件/标签，不翻译对话正文、模型回复、工具参数/摘要。也可以用 `http://127.0.0.1:8787/?lang=en` 临时预览英文界面。
 
+**关闭与退出**：通过 `boethos.lnk` / `boethos-ui.cmd` 启动时，关闭最后一个应用窗口约 8 秒后，本次启动的 `llama-server`（4B / 0.8B / tuned）、可选 Ollama 与 `boethos-server` 会自动停止并退出；刷新页面或切换界面语言不会触发退出。手动运行 `node boethos-server.mjs` / `boethos-services.ps1` 启动的服务保持常驻，需自行结束。
+
 环境变量：
 
 | 变量 | 默认值 |
