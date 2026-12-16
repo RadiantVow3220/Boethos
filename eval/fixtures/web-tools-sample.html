@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boethos Web Tools Sample</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 24px; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; background: #f5f7fb; color: #1d2433; }
+  h1 { margin: 0 0 8px; font-size: 24px; }
+  .hint { margin: 0 0 18px; color: #5a6478; font-size: 14px; }
+  #box { width: 240px; height: 72px; padding: 12px; border-radius: 10px; background: #ffffff; border: 1px solid #cfd8e6; display: flex; align-items: center; justify-content: center; font-weight: 600; }
+  .row { margin-top: 16px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  label { font-size: 14px; }
+  input { height: 36px; padding: 0 10px; border: 1px solid #b9c4d6; border-radius: 6px; font-size: 14px; }
+  button { height: 36px; padding: 0 14px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; font-size: 14px; cursor: pointer; }
+  button#resetBtn { background: #64748b; }
+  #out { margin-top: 16px; font-size: 18px; font-weight: 700; color: #0f766e; }
+  #keyOut { color: #7c3aed; font-family: Consolas, monospace; }
+</style>
+</head>
+<body>
+  <h1 id="title">Boethos 网页验收样例</h1>
+  <p class="hint">用于 preview_web / capture_screenshot / check_console / inspect_layout / test_interaction 的样例页。</p>
+  <div id="box" class="card">固定尺寸卡片 240×72</div>
+  <div class="row">
+    <label for="name">姓名</label>
+    <input id="name" type="text" placeholder="输入名字">
+    <button id="btn" type="button">生成问候</button>
+    <button id="resetBtn" type="button">重置</button>
+  </div>
+  <div class="row">
+    <label for="email">邮箱</label>
+    <input id="email" type="email" placeholder="可选邮箱">
+  </div>
+  <p id="out" aria-live="polite">等待输入</p>
+  <p id="keyOut">未按键</p>
+  <script>
+    // 控制台错误开关：测试可在 head 注入 window.__FORCE_ERROR__ = true 使页面加载时触发一次 console.error；
+    // 也可在交互步骤里调用 window.__triggerError() 触发。
+    if (window.__FORCE_ERROR__ === true) {
+      console.error('web-tools-sample: forced console error');
+    }
+    window.__triggerError = function () {
+      console.error('web-tools-sample: triggerError called');
+    };
+    (function () {
+      var nameEl = document.getElementById('name');
+      var outEl = document.getElementById('out');
+      var btn = document.getElementById('btn');
+      var resetBtn = document.getElementById('resetBtn');
+      var keyOut = document.getElementById('keyOut');
+
+      btn.addEventListener('click', function () {
+        var name = String(nameEl.value || '').trim() || '访客';
+        outEl.textContent = '你好，' + name + '！';
+        btn.dataset.clicks = String((Number(btn.dataset.clicks) || 0) + 1);
+      });
+
+      resetBtn.addEventListener('click', function () {
+        nameEl.value = '';
+        outEl.textContent = '等待输入';
+      });
+
+      document.addEventListener('keydown', function (ev) {
+        keyOut.textContent = 'key:' + ev.key;
+      });
+    })();
+  </script>
+</body>
+</html>

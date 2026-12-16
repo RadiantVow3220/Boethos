@@ -1,0 +1,7 @@
+﻿[
+  {"id":"web-digest","name":"网页摘要","desc":"抓取网页并生成三段式摘要","version":"0.1.0","author":"boethos"},
+  {"id":"mail-helper","name":"邮件助手","desc":"起草/回复邮件，支持 Outlook 草稿","version":"0.1.0","author":"boethos"},
+  {"id":"xlsx-analyst","name":"Excel 分析","desc":"统计行列、空值、数值分布","version":"0.1.0","author":"boethos"},
+  {"id":"daily-brief","name":"每日简报","desc":"汇总今日产出与待办","version":"0.1.0","author":"boethos"},
+  {"id":"file-sorter","name":"文件归档","desc":"按类型/日期归档并生成清单","version":"0.2.0","author":"boethos"}
+]

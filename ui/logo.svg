@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="100%" height="100%">
+        
+        
+        
+          <defs>
+            <mask id="trinity-mask-6oem4">
+              <rect x="0" y="0" width="1000" height="1000" fill="white" />
+              <!-- 中心正三角形负空间 -->
+              <polygon points="
+                500,468.69
+                400.41,641.19
+                599.59,641.19
+              " fill="black" />
+              <!-- 三条 120° 对称旋切负空间通道 -->
+              <g fill="black">
+                <rect x="400.41" y="573.19" width="520" height="68"
+                  transform="rotate(0, 500, 583.69)" />
+                <rect x="400.41" y="573.19" width="520" height="68"
+                  transform="rotate(120, 500, 583.69)" />
+                <rect x="400.41" y="573.19" width="520" height="68"
+                  transform="rotate(240, 500, 583.69)" />
+              </g>
+            </mask>
+          </defs>
+          <polygon
+            points="500,168 140,791.54 860,791.54"
+            fill="#FFFFFF"
+            mask="url(#trinity-mask-6oem4)"
+            
+          />
+        
+      </svg>

@@ -1,0 +1,45 @@
+# 本地数据 / 运行产物
+node_modules/
+*.gguf
+*.log
+shots/
+jobs/
+.boethos-history/
+.boethos-logs/
+mcp-servers.json
+music-state.json
+gui-request.json
+gui-response.json
+music-ocr-dump.json
+ui-click*.json
+boethos.db
+playbooks.json
+eval/results.json
+eval/results-*.json
+eval/hard/results-*.json
+.secrets/
+tmp*
+ui/*.png
+ui/*.json
+
+# 训练产物（脚本与少量示例数据保留在仓库）
+train/out-*/
+train/gen/
+train/*.gguf
+train/dialogue_*.txt
+train/_probe.py
+train/data/agent_tool_*.jsonl
+train/data/tool_choice_train.jsonl
+train/data/tool_choice_val.jsonl
+train/data/dialogues_train*.jsonl
+
+# 评测沙箱
+eval/sandbox/
+eval/hard/sandbox/
+
+# 本地会话交接手册（不公开）
+HANDOFF.md
+
+# Python 缓存
+__pycache__/
+*.pyc

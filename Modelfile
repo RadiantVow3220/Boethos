@@ -1,0 +1,12 @@
+FROM ./Qwen3.5-0.8B-Q4_K_M.gguf
+FROM ./mmproj-F16.gguf
+
+PARAMETER temperature 0.7
+PARAMETER top_p 0.8
+PARAMETER top_k 20
+PARAMETER num_ctx 32768
+PARAMETER repeat_penalty 1.05
+
+SYSTEM """
+你是本地运行的 Qwen3.5 助手。回答简洁，用中文；代码与 API 名保持英文。
+"""

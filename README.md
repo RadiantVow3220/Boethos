@@ -1,0 +1,163 @@
+# boethos
+
+本地优先的 **Windows 工作助理**：4B 主脑 + 0.8B 手脚，能看屏幕、开应用、读写文件、跑 PowerShell、查邮件、联网检索，并留下可核对的调用轨迹。
+
+> 目标不是"更强的聊天"，而是"真的替你动手，且数据不出本机"。
+
+## 为什么做它
+
+云端 AI 很强，但你的文件、邮件、屏幕不该全部上传。boethos 把「理解 + 动手」放在本机：
+
+- 模型可换：本地 llama.cpp，或任意 OpenAI 兼容端点；
+- 行为可审计：每次工具调用、检索来源、权限判断都显示在 TRACE 面板；
+- 经验会积累：SQLite 记录应用路径、成功配方、失败模式。
+
+## 现在能做什么
+
+- 自然语言指挥：打开**任意应用/系统位置**（open_app 通过 App Paths 注册表、开始菜单、PATH、Steam 注册表解析；如“打开 steam”“打开回收站”“打开此电脑/控制面板/设置”），以及网页、点击/输入、等待；
+- **观察闭环**：动作后 OCR 看屏幕，再决定下一步；
+- 文件与 Office：读写 `D:\AI` 下文本，读 docx/xlsx/pptx；
+- 白名单 PowerShell / CMD：诊断系统、查进程、网络、目录；
+- 邮件：读取 Outlook 阅读窗格（需 WebView2 accessibility）；
+- 联网：DuckDuckGo / Bing / Google News RSS，可选 Serper；
+- 权限：只读 / 标准 / 完全 / 自动审批（独立 0.8B 安全模型）；
+- Work 模式：计划 → 执行 → 观察 → 验证；
+- 后台任务、工业风 TRACE、SQLite 经验库。
+
+## 快速开始
+
+要求：Windows 10/11、Node.js 22+（推荐 24）。**模型文件不随仓库分发**。
+
+模型准备（任选其一）：
+- 自备 llama.cpp GGUF 模型，默认路径：4B 主脑 `D:\AI\Models\qwen3.5-4b\Qwen3.5-4B-Q4_K_M.gguf`，0.8B 手脚 `D:\AI\Models\qwen3.5-0.8b\Qwen3.5-0.8B-Q4_K_M.gguf`，视觉 `D:\AI\Models\qwen3.5-4b\mmproj-F16.gguf`（可选）；
+- 或把 `boethos-services.ps1` 中的路径/环境变量（`BOETHOS_UPSTREAM`、`BOETHOS_HANDS_URL`、`BOETHOS_TUNED_UPSTREAM`、`BOETHOS_VL_URL`）改成你自己的 OpenAI 兼容端点。
+- 仓库不带任何模型权重；`tools/boethos_tools.py` 的 Office 读取与网页搜索需要 Python 3 + `requests beautifulsoup4 lxml openpyxl python-docx python-pptx`。
+
+1. 启动本地模型（llama.cpp）：
+   - 4B 主脑：`http://127.0.0.1:11711`
+   - 0.8B 手脚：`http://127.0.0.1:11710`
+2. 启动 boethos：
+   ```powershell
+   cd boethos
+   node boethos-server.mjs
+   ```
+3. 打开界面：双击 `boethos-ui.cmd`，或访问 `http://127.0.0.1:8787`。
+
+环境变量：
+
+| 变量 | 默认值 |
+|---|---|
+| `BOETHOS_PORT` | `8787` |
+| `BOETHOS_UPSTREAM` | `http://127.0.0.1:11711/v1/chat/completions` |
+| `BOETHOS_HANDS_URL` | `http://127.0.0.1:11710/v1/chat/completions` |
+| `BOETHOS_THINKING` | 关（设 `1` 开启） |
+
+## 4B 主脑和可选附脑
+
+桌面入口仍为 `boethos-ui.cmd`。本机助手默认选 **自动**，也可以在输入框下方固定档位。`Work` 和权限单独设置，模型选择不会提升权限。
+
+| 档位 | 任务与实现 |
+|---|---|
+| 日常 | 4B Base 回答；原有 Work 由 v3 选择工具，最终回答保持 Base。 |
+| 集群 | 0.8B 分片提取、4B 合并。短输入分别提取与核对；长文本按段交给两个并行请求，按原顺序归并。限 10 万字符，摘要不替代原始数据。 |
+| 重载 | 本机 Qwen4 直接生成代码、方案以及工作结果。聊天只生成回答；打开 Work 可读文本、读 Office 和经确认写文本。不自动执行生成的代码或构建命令。 |
+
+**如何试用**
+
+1. 在自动档发送“写一个 JavaScript 函数 twiceK9，把数字翻倍”。随后问“现在几点”，再发“继续刚才的任务，保持函数名，改为三倍”。在同一聊天中用 `brain` 标记保留专业轮次，换任务建议新建聊天。TRACE 显示实际路径及原因。自动选择是本地规则，不是对任意指令的语义保证。
+2. 集群支持三个精确输入格式：首行写 `求和`、`统计非空行数` 或 `合并去重`，之后每行一项。前者每行只放一个十进制数字；去重以去掉前后空白的非空行首次出现顺序为准。这三种由程序直接计算，不调用模型。其他整合任务是语义摘要；本版不是自动扫描完整 Excel、文件夹或邮件库的批处理器。
+3. 点 **后台** 把输入框中的独立文本提交到 SQLite 队列（不附加聊天历史或附件）。在 **JOBS** 查看两类后台任务、交付正文、Qwen4 状态、剩余显存和取消按钮。SQLite 队列仍顺序运行，前台可继续问 4B。程序不会为后台重载任务批准写入；需要修改文件时在前台开启 Work，提供明确路径并确认写入。只读、标准权限不允许专业附脑写文件；现有文件须先完整读入且内容未变化，超过 6000 字符拒绝覆盖。
+4. `GET /api/brains` 查看设备与服务状态。灰色/未连接时先确认 `D:\AI\Start-Qwen4.cmd` 指向的独立 Ollama 服务可用、模型存在。缺少显存、槽位忙、接口离线都会明确提示，不会偷偷转云端。启动器只尝试启动本机守护进程，不会自动下载模型。手动启动 Node 时需自行准备各服务。
+
+调用 `/api/chat`、`/api/jobs`、`/api/tasks` 使用 `options.brain: "auto" | "normal" | "swarm" | "deep"`。前端保留 assistant 消息的 `brain` 字段以便重载追问；用 API 时也请回传 TRACE 中的 `brain`。`options.agent:false` 禁用 Agent 工具。附脑默认不走自动联网预检，现有日常联网功能需显式开启。下列环境变量在服务启动时生效：
+
+| 变量 | 默认值与说明 |
+|---|---|
+| `BOETHOS_TUNED_UPSTREAM` | `http://127.0.0.1:11714/v1/chat/completions` |
+| `BOETHOS_QWEN4_ENABLED` | `1`；设 `0` 停用专业附脑，自动档相关请求转回 4B |
+| `BOETHOS_QWEN4_PORT` / `BOETHOS_QWEN4_MODEL` | `11434` / `qwen4:35b-a3b-q4_K_M`；仅回环地址 |
+| `BOETHOS_QWEN4_GPU_LAYERS` | `30`，32K 上下文，单并发。针对本机 5090 调整，其他硬件需测量 |
+| `BOETHOS_QWEN4_LOAD_MB` / `BOETHOS_GPU_RESERVE_MB` | 默认 30 层冷加载估计 `16700` MiB，余量 `4096` MiB；读取 GPU 0 的 `nvidia-smi`，读取失败暂停重载。属于准入估计而非强制显存上限 |
+| `BOETHOS_QWEN4_IDLE_MIN` | `5`，Ollama keep_alive；v3 由本机 llama.cpp 启动参数在 20 秒空闲后休眠 |
+| `BOETHOS_ROUTING` | 设 `0` 强制 Base 对照，不走 v3/集群/重载 |
+
+无需模型的测试：`node --test eval/brains.test.mjs eval/auxiliary.test.mjs`（文件写入覆盖用例针对 Windows）。
+
+## Coding Toolchain V1（2026-12-16）
+
+35B 专业附脑在 Work 模式下通过 **`tool-registry.mjs`** 装配统一工具链（工具注册中心 + 工具包 + 权限元数据）；完整说明见 [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md)：
+
+- **工具包**：`coding`（默认：代码检索/符号/精确编辑/Git/检查点/构建测试）、`web`（网页预览、截图、控制台、布局、交互、视觉验收，目标含网页/浏览器/截图等自动加载）、`mcp`（动态 `mcp__<server>__<tool>`）、`blender`/`unreal`/`unity`（MCP 配置 `packs` 标记）；显式用 `options.toolPack` 或环境变量 `BOETHOS_TOOLPACK`；`GET /api/toolpacks` 查看。
+- **项目根**：`options.projectRoot` / `options.project` → 目标里的绝对目录 → `BOETHOS_PROJECT_ROOT` → `D:\AI\boethos`；必须在 `BOETHOS_WORKSPACE` 内。
+- **新工具模块**：`code-analysis.mjs`（11 个检索/符号/依赖/摘要工具）、`coding-tools.mjs` 扩展（edit_file / multi_edit / insert_lines / replace_range / apply_patch_text / format_code）、`build-tools.mjs`（detect_project / run_build_managed / run_tests_managed / run_lint / run_typecheck / parse_errors / read_build_log / get_process_status / cancel_build）、`checkpoint-tools.mjs`（checkpoint_list/compare/diff、git_show）、`web-tools.mjs`（7 个网页验收工具）、`mcp-client.mjs`（stdio MCP 总线，配置 `mcp-servers.json`，示例 `mcp-servers.example.json`）、`system-tools.mjs`（35B 任意 `powershell`/`cmd` 命令 + `open_folder`，执行前确认）。日常 4B 侧新增 `run_command`（任意 PowerShell/CMD，强制确认）与 `open_folder`。
+- **配置**：项目根可放 `boethos.build.json`（build/test/lint/typecheck 命令，字符串或 argv 数组；程序名白名单）；`BOETHOS_CODING_MAX_STEPS` 默认 24；后台任务仍无确认人，写/执行工具会如实拒绝。
+- **测试**：`node --test eval/toolchain.test.mjs eval/code-analysis.test.mjs eval/coding.test.mjs eval/build-tools.test.mjs eval/checkpoint-tools.test.mjs eval/mcp-client.test.mjs eval/web-tools.test.mjs eval/system-tools.test.mjs`（`eval/toolchain.test.mjs` 用 stub decide 驱动真实 runAgent coding 流程，不依赖 35B）。
+
+## 联网搜索 v2 + 本机感知（2026-12-16）
+
+- **关键词检索**：`web-query.mjs` 自动把整句问题提炼成搜索关键词（去对话词/疑问词/时间词，保留型号/技术符号），生成 1–2 个查询；支持 `C++`、引号短语等。
+- **更可靠的引擎**：`tools/boethos_tools.py` 新增 360 搜索解析（标题/摘要/真实 URL，`--engine auto|serper|360|ddg|bing`）；recent 模式走新闻 RSS；丢弃 360 图片/AI/文库/短视频卡片等自家聚合页。
+- **相关性过滤**：按关键词覆盖度、标题匹配、权威域名加分、广告/SEO 减分排序；URL 去重、同域最多 3 条；不相关结果不进入最终提示词；无结果时明确"未找到可靠来源"而非硬用无关结果。
+- **`web_fetch` 工具**：抓取 http(s) 页面正文（去脚本/样式）核实摘要；最终回答要求引用只能来自检索结果 URL、禁止编造来源。
+- **本机感知**：新增 `system_info` 工具（Windows/CPU/内存/GPU/磁盘/屏幕/用户目录/node、python 路径，缓存 60s），最终系统提示注入本机环境摘要；`press_key` 支持 Ctrl+C/V/A/Z、Alt+Tab 等组合键；新增 `scroll`（ACU 下滚动窗口）。
+- 文档：[docs/WEB-SEARCH-AND-COMPUTER.md](docs/WEB-SEARCH-AND-COMPUTER.md)。测试：`node --test eval/web-query.test.mjs eval/web-search.test.mjs eval/machine-info.test.mjs eval/input-keys.test.mjs`。
+
+## Auto Computer Use (Beta)（2026-12-16）
+
+输入框工具栏新增 **Auto Computer Use `beta`** 复选框。勾选后 4B（以及非 coding 专业会话）知道它可以看屏幕并用鼠标/键盘控制电脑，会**自主判断**何时使用（只在必须操作图形界面、普通工具无法完成时）；每次点击会先截图、在桌面显示可见的虚拟鼠标（箭头+点击涟漪）、再真实点击并截点击后图，前后截图进入 TRACE（`shots/acu/`）。**不勾选时不会暴露或使用任何键鼠自动化工具**。`computer_plan` 调用 3 个 0.8B 手脚并行分析屏幕（定位/下一步/核对）；0.8B 服务已配置 `--parallel 3`。详见 [docs/AUTO-COMPUTER-USE.md](docs/AUTO-COMPUTER-USE.md)。
+
+- 测试：`node --test eval/acu.test.mjs eval/hands.test.mjs eval/virtual-click.test.mjs`；后台任务强制关闭 ACU；限制：仅主屏、暂无急停/拖拽/滚动。
+
+## 架构
+
+```
+ui/app.html         聊天界面 + TRACE / 权限 / 任务面板
+boethos-server.mjs  SSE API、静态服务、任务接口
+agent-core.mjs      计划、观察闭环、重试、权限、验证
+agent-tools.mjs     工具实现（obs/文件/PS/CMD/邮件/音乐…）
+agent-db.mjs        SQLite 经验库（apps / recipes / events）
+agent-jobs.mjs      后台任务持久化
+boethos-gui-action.ps1  Medium IL GUI 代理（前台/点击/输入）
+music-player.ps1    WinRT 本地播放器
+```
+
+## 评测
+
+```powershell
+npm run eval
+```
+
+评测会通过 `/api/chat` 跑一组真实任务，输出通过率与失败原因到 `eval/results.json`。没有评测就没有进步。
+
+## 路线图
+
+- v0.1：3 个可复现场景（文件归档 / 周报 / 邮件分诊），通过率 ≥ 90%；
+- v0.2：任务运行时（后台执行、断点恢复、预算）；
+- v0.3：场景插件与社区配方。
+
+## 已知限制
+
+- UI 自动化依赖 Windows 完整性级别，部分 CEF 应用会忽略合成输入；
+- 新版 Outlook 需开启 WebView2 accessibility 才能被 UIA 读取；
+- 4B 推理能力有限，可靠性主要来自确定性流程和验证，而不是模型本身。
+
+## 许可
+
+MIT。开发日志见 [docs/DEVLOG.md](docs/DEVLOG.md)。
+
+## P0：真实评测、任务运行时、视觉兜底（2026-12-15）
+
+- **真实任务评测**：`eval/hard/` 共 11 条，带文件级后置条件、失败注入（缺失文件、文件被占用、权限拦截、只给方案不许移动）。结果：v3 11/11，base 10/11。
+- **常驻任务运行时**：`agent-runtime.mjs` 用 SQLite 存 tasks 队列（queued/running/done/failed/cancelled），支持 `notBefore` 定时、重启恢复（running→queued 自动重跑）、取消/重试。API：`POST /api/tasks`、`GET /api/tasks`、`GET /api/tasks/:id`、`POST /api/tasks/:id/cancel|retry`。
+- **执行层**：新增 `move_file` / `copy_file` / `organize_files`（通配符、自动建目录、拒绝覆盖、逐文件报错）；`vision_look`（Qwen3.5 VL + mmproj，默认端口 11716）看截图；`planOnly` 安全阀：用户说"只给方案/不要移动/不要执行"时禁止 write/input 工具。
+- 评测命令：`node eval/hard/run.mjs --url http://127.0.0.1:8787`
+## P1/P2（2026-12-15）
+
+- **长期记忆**：`memories` 表 + 两字中文 bigram 检索；`记住：…` 走确定性 `remember`；agent 决策与最终回答 system 都会注入命中的记忆；同目标成功步骤存入 recipes，下次同目标自动提示。
+- **格式约束**：工具选择改用 llama-server JSON Schema（`response_format: json_schema`，tool 枚举 + arg），硬保证合法 JSON 和合法工具名。
+- **安全**：PowerShell 黑名单扩充（-EncodedCommand/Invoke-Command/下载/删除 API 等）；工具返回、网页检索、OCR、邮件内容在 system 中标为不可信；所有工具完成事件写 `events` 审计表。
+- **路由/性能**：chat 模式用 base（11711），work 模式决策用 tuned（11714），最终回答统一用 base；`BOETHOS_ROUTING=0` 可关闭；health 返回 base/tuned/routing。
+- **配置**：`boethos-config.mjs`（WORKSPACE / UPSTREAM / TUNED_UPSTREAM / HANDS_URL / VL_URL，全可用环境变量覆盖）；`agent-tools` 的 AI_ROOT 改为 `BOETHOS_WORKSPACE`。
+- **消歧**：提示词区分 cmd（主机名/ipconfig/netstat/whoami/dir）与 powershell（Get-*/进程/端口/内存/磁盘/服务）。
+- 验证：hard eval v3 **11/11**，base **9/11**；记忆"记住→召回"实测；审计 events 有工具记录。
+- 未做：v4 重新训练、GitHub 远端发布、demo zip 未重建（仍是 P0 版）。

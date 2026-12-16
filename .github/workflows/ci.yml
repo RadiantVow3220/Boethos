@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: syntax check
+        run: |
+          node --check agent-core.mjs
+          node --check agent-tools.mjs
+          node --check agent-db.mjs
+          node --check agent-jobs.mjs
+          node --check boethos-server.mjs
+          node --check eval/run.mjs
+      - name: eval (needs local models, skipped on hosted runner)
+        if: ${{ vars.BOETHOS_EVAL_URL != '' }}
+        run: node eval/run.mjs --url ${{ vars.BOETHOS_EVAL_URL }}

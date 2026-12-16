@@ -1,0 +1,40 @@
+{
+  "servers": [
+    {
+      "name": "serena",
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-server"],
+      "enabled": false,
+      "permission": "read",
+      "packs": ["coding"],
+      "timeoutMs": 30000
+    },
+    {
+      "name": "blender",
+      "command": "uvx",
+      "args": ["blender-mcp"],
+      "enabled": false,
+      "permission": "write",
+      "packs": ["blender"],
+      "timeoutMs": 30000
+    },
+    {
+      "name": "unreal",
+      "command": "uvx",
+      "args": ["--from", "your-unreal-mcp-package", "unreal-mcp"],
+      "enabled": false,
+      "permission": "write",
+      "packs": ["unreal"],
+      "timeoutMs": 30000
+    },
+    {
+      "name": "unity",
+      "command": "uvx",
+      "args": ["--from", "your-unity-mcp-package", "unity-mcp"],
+      "enabled": false,
+      "permission": "write",
+      "packs": ["unity"],
+      "timeoutMs": 30000
+    }
+  ]
+}

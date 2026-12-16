@@ -1,0 +1,27 @@
+[
+  {
+    "id": "web-digest",
+    "name": "网页摘要",
+    "enabled": true
+  },
+  {
+    "id": "mail-helper",
+    "name": "邮件助手",
+    "enabled": true
+  },
+  {
+    "id": "xlsx-analyst",
+    "name": "Excel 分析",
+    "enabled": true
+  },
+  {
+    "id": "daily-brief",
+    "name": "每日简报",
+    "enabled": true
+  },
+  {
+    "id": "file-sorter",
+    "name": "文件归档",
+    "enabled": true
+  }
+]
