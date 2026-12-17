@@ -60,7 +60,7 @@ test('程序精确处理定点数与按行去重，混合文本不猜测数字',
 
 function fakeManager(free = 26000) {
   const requests = [];
-  const manager = createSpecialist({ freeMemory: async () => free, request: async (url, init) => {
+  const manager = createSpecialist({ backend: 'ollama', freeMemory: async () => free, request: async (url, init) => {
     if (url.endsWith('/api/ps')) return Response.json({models:[]});
     if (url.endsWith('/api/tags')) return Response.json({models:[{name:registry.deep.model}]});
     requests.push(JSON.parse(init.body));

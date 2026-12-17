@@ -157,6 +157,7 @@ export async function runAuxiliary({ selected, messages, options, system, emit, 
       const evidence = calls.map(c => `${c.tool}(${c.arg.split('\n')[0].slice(0, 250)}) ${c.ok ? '成功' : '失败'}：${c.text.slice(0, 6000)}`).join('\n');
       context.push('本次工具证据：\n' + (evidence.slice(-11000) || '无'));
       if (coding && result.verdict) context.push('程序核验：' + result.verdict.reason + '。只按实际记录报告通过的具体检查，不能扩大为整个项目已完成。');
+      context.push('工具阶段已结束。现在直接用自然语言给出最终答复：不要调用任何工具，不要输出 tool_calls 或 <tool_call> 标记。');
       const think = ['medium','high','hard'].includes(options.thinking);
       answer = await session.chat([{role:'system',content:context.join('\n')}, ...history], {maxTokens:8192, send, think});
     } else {

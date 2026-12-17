@@ -219,13 +219,18 @@ const PERMISSION_TEXT = {
 
 function buildSystem(options) {
   const parts = ['你是 boethos，本地工作助理。回答简洁、可执行，不要客套。'];
-  parts.push('你可以调用本机工具：读取 Outlook 阅读窗格、打开应用/网址（open_app 可打开任意已安装应用与系统位置，如 steam、回收站、此电脑、控制面板、设置）、读 D:\\AI 下的 Office 文档、联网搜索、查本机时间。需要时先调用工具，不要凭空猜测。');
+  // 附脑/最终回答阶段不再提供工具清单：工具调用由前面的专用决策阶段完成，
+  // 这里若继续写“你可以调用本机工具”，Qwen4（尤其 Basalt 的原生工具协议）会再次输出 tool_calls 而不是正文。
+  const useTools = options.tools !== false;
+  if (useTools) parts.push('你可以调用本机工具：读取 Outlook 阅读窗格、打开应用/网址（open_app 可打开任意已安装应用与系统位置，如 steam、回收站、此电脑、控制面板、设置）、读 D:\\AI 下的 Office 文档、联网搜索、查本机时间。需要时先调用工具，不要凭空猜测。');
   parts.push('当前权限：' + (PERMISSION_TEXT[options.permission] || PERMISSION_TEXT.standard));
-  parts.push('powershell/cmd 工具只做只读诊断（Get-Process/Get-Service/Get-NetTCPConnection/Get-ChildItem/Test-Path 等；CMD 支持 dir/type/where/ipconfig/tasklist/netstat/systeminfo/findstr/ping）。需要写入、删除、安装、移动、启动程序或任意系统命令时，必须调用 run_command（执行前会请求用户确认，仅在 full/auto 权限下可用），不要假装执行；用 open_folder 可在资源管理器打开文件夹。');
-  if (options.autoComputerUse === true) parts.push('Auto Computer Use (Beta) 已开启：你可以看屏幕并用鼠标/键盘控制电脑（由你自主判断何时需要；仅在必须操作图形界面、普通工具无法完成时使用；每次点击会保存前后截图并在桌面显示可见的虚拟鼠标点击）。');
-  else parts.push('Auto Computer Use (Beta) 未开启：不要使用鼠标/键盘自动化（click_text/type_text/press_key/computer_click/computer_plan 均不可用）；如果任务必须操作图形界面，请提示用户勾选输入框下方的 Auto Computer Use (Beta) 后再试。');
-  parts.push('联网检索：web_search 的 arg 必须是简短关键词（不是整句问题）；工具会返回提取后的关键词、过滤排序后的标题/链接/摘要；需要核实细节时用 web_fetch 读链接原文；结果与问题无关就忽略并明确说明，禁止编造来源或链接。');
-  parts.push('本机信息：需要系统版本/CPU/内存/GPU/磁盘/屏幕分辨率/用户目录时调用 system_info，不要猜测；常用位置包括用户目录下的 Desktop、Downloads、Documents 以及工作区 D:\\AI。');
+  if (useTools) {
+    parts.push('powershell/cmd 工具只做只读诊断（Get-Process/Get-Service/Get-NetTCPConnection/Get-ChildItem/Test-Path 等；CMD 支持 dir/type/where/ipconfig/tasklist/netstat/systeminfo/findstr/ping）。需要写入、删除、安装、移动、启动程序或任意系统命令时，必须调用 run_command（执行前会请求用户确认，仅在 full/auto 权限下可用），不要假装执行；用 open_folder 可在资源管理器打开文件夹。');
+    if (options.autoComputerUse === true) parts.push('Auto Computer Use (Beta) 已开启：你可以看屏幕并用鼠标/键盘控制电脑（由你自主判断何时需要；仅在必须操作图形界面、普通工具无法完成时使用；每次点击会保存前后截图并在桌面显示可见的虚拟鼠标点击）。');
+    else parts.push('Auto Computer Use (Beta) 未开启：不要使用鼠标/键盘自动化（click_text/type_text/press_key/computer_click/computer_plan 均不可用）；如果任务必须操作图形界面，请提示用户勾选输入框下方的 Auto Computer Use (Beta) 后再试。');
+    parts.push('联网检索：web_search 的 arg 必须是简短关键词（不是整句问题）；工具会返回提取后的关键词、过滤排序后的标题/链接/摘要；需要核实细节时用 web_fetch 读链接原文；结果与问题无关就忽略并明确说明，禁止编造来源或链接。');
+    parts.push('本机信息：需要系统版本/CPU/内存/GPU/磁盘/屏幕分辨率/用户目录时调用 system_info，不要猜测；常用位置包括用户目录下的 Desktop、Downloads、Documents 以及工作区 D:\\AI。');
+  }
   const skills = loadSkills().filter((s) => options.skills.includes(s.id));
   if (skills.length) parts.push('启用技能：\n' + skills.map((s) => `【${s.name}】\n${s.body}`).join('\n\n'));
   if (options.plugins.length) {
@@ -548,7 +553,7 @@ async function handleChat(req, res) {
     });
     try {
       await runAuxiliary({ selected, messages, options:{...options, permission}, signal:ctrl.signal,
-        system:buildSystem({permission, skills:skillIds, plugins:pluginIds, autoComputerUse: options.autoComputerUse === true}), emit:emitTrace, requestConfirm,
+        system:buildSystem({permission, skills:skillIds, plugins:pluginIds, autoComputerUse: options.autoComputerUse === true, tools:false}), emit:emitTrace, requestConfirm,
         decide:decideFor(options, ctrl.signal), judge:o => judgeAction(o.tool, o.arg, lastUserText), send:delta => sendData({delta}) });
     } catch (e) {
       if (!ctrl.signal.aborted) {

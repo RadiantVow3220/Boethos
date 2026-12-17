@@ -3842,8 +3842,8 @@ async function loadJobs() {
       jobsRequest('/api/jobs'), jobsRequest('/api/tasks'), jobsRequest('/api/brains').catch(() => null)
     ]);
     const d = info?.deep;
-    const state = {sleep:'休眠', loaded:'已加载', missing:'未安装', offline:'未连接', disabled:'已关闭'};
-    $('#brainState').textContent = 'Qwen4 · ' + (d?.busy ? '忙碌' : (state[d?.state] || '未知')) +
+    const state = {sleep:'休眠', loaded:'已加载', loading:'加载中', missing:'未安装', offline:'未连接', disabled:'已关闭'};
+    $('#brainState').textContent = 'Qwen4' + (d?.backend === 'basalt' ? ' · Basalt' : '') + ' · ' + (d?.busy ? '忙碌' : (state[d?.state] || '未知')) +
       (d?.freeMiB != null ? ' · GPU 可用 ' + (d.freeMiB / 1024).toFixed(1) + ' GiB' : '');
     const rows = [...(data.jobs || []), ...(queue.tasks || []).map(t => ({...t, queuedTask:true}))];
     jobsData = { jobs: rows.sort((a,b) => new Date(b.updatedAt) - new Date(a.updatedAt)) };
