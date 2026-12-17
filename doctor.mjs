@@ -277,7 +277,7 @@ export async function collectDoctor({ deep = null, verifyHashes = false, lang = 
     verifyHashes: !!verifyHashes,
     lang: lang === 'en' ? 'en' : 'zh',
     version: packageVersion(root),
-    backend: deep && deep.backend ? deep.backend : null,
+    backend: (deep && deep.backend) || (supportsBasalt ? (pref === 'ollama' ? 'ollama' : null) : 'ollama'),
     summary: {
       total: checks.length,
       passed: checks.filter((c) => c.ok).length,
