@@ -18,7 +18,7 @@
 
 - 自然语言指挥：打开**任意应用/系统位置**（open_app 通过 App Paths 注册表、开始菜单、PATH、Steam 注册表解析；如“打开 steam”“打开回收站”“打开此电脑/控制面板/设置”），以及网页、点击/输入、等待；
 - **观察闭环**：动作后 OCR 看屏幕，再决定下一步；
-- 文件与 Office：读写 `D:\AI` 下文本，读 docx/xlsx/pptx；
+- 文件与 Office：读写当前工作区下文本（默认 `D:\AI`，可在 设置 → 工作区 切换），读 docx/xlsx/pptx；
 - 白名单 PowerShell / CMD 只读诊断；`run_command` 执行任意命令（需确认）；
 - 邮件：读取 Outlook 阅读窗格（需 WebView2 accessibility）；
 - 联网：关键词检索（360 为主，Serper/DuckDuckGo/Bing 回退）+ 相关性过滤 + `web_fetch` 读原文；
@@ -29,6 +29,7 @@
 - **本机感知与工具链**：`system_info`、任意应用/系统位置启动、Coding Toolchain V1（检索/精确编辑/构建测试/检查点/网页验收/MCP 客户端）；
 - **界面语言**：设置里可切换 简体中文 / English；
 - **首次启动 + 环境诊断**：首次打开自动检查（`GET /api/doctor`），顶栏「诊断」可随时复查；列出 Node、llama.cpp、4B/0.8B/v3 模型、Python 依赖、本机服务、GPU、Basalt/Ollama 状态与路径，缺失项给出可复制的修复命令，并支持整文件 SHA-256 校验；
+- **可选工作区**：设置 → 工作区 可输入路径或「浏览…」选择文件夹；立即生效并持久化（`<仓库>\tmp\workspace.json`，下次启动沿用）。文件、Office、白名单 PowerShell、`run_command` 默认目录与 Coding 工具链统一跟随新工作区；
 - 后台任务、工业风 TRACE、SQLite 经验库。
 
 ## 快速开始
@@ -71,9 +72,18 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 | 变量 | 默认值 |
 |---|---|
 | `BOETHOS_PORT` | `8787` |
+| `BOETHOS_WORKSPACE` | 显式设置时优先于设置页；未设置时使用上次保存的工作区，首次为 `D:\AI` |
+| `BOETHOS_WORKSPACE_STATE` | 可选：工作区状态文件，默认 `<仓库>\tmp\workspace.json` |
 | `BOETHOS_UPSTREAM` | `http://127.0.0.1:11711/v1/chat/completions` |
 | `BOETHOS_HANDS_URL` | `http://127.0.0.1:11710/v1/chat/completions` |
 | `BOETHOS_THINKING` | 关（设 `1` 开启） |
+
+**工作区与权限**：右上角设置（齿轮）→ **工作区**。可以直接输入绝对路径，或点 **浏览…** 打开 Windows 文件夹选择框；**应用** 后立即生效并保存（`<仓库>\tmp\workspace.json`），下次启动沿用；**恢复默认** 回到 `D:\AI`。`GET /api/workspace`、`POST /api/workspace`（`{path}`）和 `POST /api/workspace/pick` 是同一功能的 API。
+
+- 工作区决定 `read_file` / `write_file` / `move_file` / `copy_file` / `office_read` / `open_folder`、白名单 PowerShell 路径守卫、`run_command` 默认 cwd、Coding 工具包的项目根（当仓库不在工作区时默认项目根=工作区）以及网页截图输出目录的边界；**不存在“只读 D:\AI”的限制**，切换后旧工作区立即被拒绝。
+- 不能选择磁盘根（`C:\`、`D:\`）、Windows/Program Files 等系统目录，也不能选择 `.secrets` 目录或其内部；工作区内的 `.secrets` 仍永久禁访。
+- 系统级动作（打开应用、键鼠、Outlook/邮件、网页搜索）不受工作区限制。
+- 显式设置 `BOETHOS_WORKSPACE` 环境变量时优先于设置页保存的值（适合脚本/测试）；普通启动不设置它即可使用设置页保存的工作区。
 
 ## 4B 主脑和可选附脑
 
@@ -116,7 +126,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 35B 专业附脑在 Work 模式下通过 **`tool-registry.mjs`** 装配统一工具链（工具注册中心 + 工具包 + 权限元数据）；完整说明见 [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md)：
 
 - **工具包**：`coding`（默认：代码检索/符号/精确编辑/Git/检查点/构建测试）、`web`（网页预览、截图、控制台、布局、交互、视觉验收，目标含网页/浏览器/截图等自动加载）、`mcp`（动态 `mcp__<server>__<tool>`）、`blender`/`unreal`/`unity`（MCP 配置 `packs` 标记）；显式用 `options.toolPack` 或环境变量 `BOETHOS_TOOLPACK`；`GET /api/toolpacks` 查看。
-- **项目根**：`options.projectRoot` / `options.project` → 目标里的绝对目录 → `BOETHOS_PROJECT_ROOT` → `D:\AI\boethos`；必须在 `BOETHOS_WORKSPACE` 内。
+- **项目根**：`options.projectRoot` / `options.project` → 目标里的绝对目录 → `BOETHOS_PROJECT_ROOT` → 仓库根（仅当它在当前工作区内）→ 当前工作区；最终必须在工作区内。
 - **新工具模块**：`code-analysis.mjs`（11 个检索/符号/依赖/摘要工具）、`coding-tools.mjs` 扩展（edit_file / multi_edit / insert_lines / replace_range / apply_patch_text / format_code）、`build-tools.mjs`（detect_project / run_build_managed / run_tests_managed / run_lint / run_typecheck / parse_errors / read_build_log / get_process_status / cancel_build）、`checkpoint-tools.mjs`（checkpoint_list/compare/diff、git_show）、`web-tools.mjs`（7 个网页验收工具）、`mcp-client.mjs`（stdio MCP 总线，配置 `mcp-servers.json`，示例 `mcp-servers.example.json`）、`system-tools.mjs`（35B 任意 `powershell`/`cmd` 命令 + `open_folder`，执行前确认）。日常 4B 侧新增 `run_command`（任意 PowerShell/CMD，强制确认）与 `open_folder`。
 - **配置**：项目根可放 `boethos.build.json`（build/test/lint/typecheck 命令，字符串或 argv 数组；程序名白名单）；`BOETHOS_CODING_MAX_STEPS` 默认 24；后台任务仍无确认人，写/执行工具会如实拒绝。
 - **测试**：`node --test eval/toolchain.test.mjs eval/code-analysis.test.mjs eval/coding.test.mjs eval/build-tools.test.mjs eval/checkpoint-tools.test.mjs eval/mcp-client.test.mjs eval/web-tools.test.mjs eval/system-tools.test.mjs`（`eval/toolchain.test.mjs` 用 stub decide 驱动真实 runAgent coding 流程，不依赖 35B）。

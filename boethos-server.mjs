@@ -21,7 +21,7 @@ import { searchWeb, isSearchable } from './web-search.mjs';
 import { getMachineInfo } from './machine-info.mjs';
 import * as Jobs from './agent-jobs.mjs';
 import * as Tasks from './agent-runtime.mjs';
-import { BASE_UPSTREAM, TUNED_UPSTREAM, HANDS_URL as CFG_HANDS, ROUTING } from './boethos-config.mjs';
+import { BASE_UPSTREAM, TUNED_UPSTREAM, HANDS_URL as CFG_HANDS, ROUTING, DEFAULT_WORKSPACE, getWorkspace, setWorkspace, workspaceStateFile } from './boethos-config.mjs';
 import { logEvent, searchMemories } from './agent-db.mjs';
 import { promisify } from 'node:util';
 
@@ -36,6 +36,25 @@ const HANDS_URL = CFG_HANDS;
 const tuneUrl = (options) => (ROUTING && options && String(options.mode || '') === 'work' ? TUNED_UPSTREAM : UPSTREAM);
 const decideFor = (options, signal) => (prompt, mt, schema) => brainOnce(prompt, mt, { url: tuneUrl(options), schema, signal });
 const running = new Map();
+
+function insideWorkspacePath(p) {
+  try {
+    const ws = path.win32.normalize(getWorkspace()).replace(/\\+$/, '').toLowerCase();
+    const abs = path.win32.normalize(String(p || '')).replace(/\\+$/, '').toLowerCase();
+    return abs === ws || abs.startsWith(ws + '\\');
+  } catch { return false; }
+}
+
+async function pickWorkspaceFolder() {
+  const cur = getWorkspace().replace(/'/g, "''");
+  const script = "Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
+    "$d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 boethos 工作区'; $d.ShowNewFolderButton = $true; " +
+    "$d.SelectedPath = '" + cur + "'; " +
+    "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }";
+  const enc = Buffer.from(script, 'utf16le').toString('base64');
+  const { stdout } = await execFileP('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { timeout: 300000, windowsHide: true, encoding: 'utf8' });
+  return String(stdout || '').trim();
+}
 
 /* ================= 界面生命周期（仅由 boethos-open.ps1 启动时启用） =================
  * 启动器设置 BOETHOS_LIFECYCLE=1 并写入 BOETHOS_LIFECYCLE_STATE（本次启动的服务 PID）。
@@ -213,20 +232,20 @@ function saveInstalled(list) {
 
 const PERMISSION_TEXT = {
   read: '只读：可以查询，不得修改文件或系统',
-  standard: '标准：可以读写 D:\\AI 下的文件、打开应用',
+  standard: '标准：可以读写工作区下的文件、打开应用',
   full: '完全：可以执行系统命令（高风险，谨慎）',
   auto: '自动审批：由独立的 0.8B 安全模型逐个动作放行',
 };
 
 function buildSystem(options) {
   const parts = ['你是 boethos，本地工作助理。回答简洁、可执行，不要客套。'];
-  parts.push('你可以调用本机工具：读取 Outlook 阅读窗格、打开应用/网址（open_app 可打开任意已安装应用与系统位置，如 steam、回收站、此电脑、控制面板、设置）、读 D:\\AI 下的 Office 文档、联网搜索、查本机时间。需要时先调用工具，不要凭空猜测。');
+  parts.push('你可以调用本机工具：读取 Outlook 阅读窗格、打开应用/网址（open_app 可打开任意已安装应用与系统位置，如 steam、回收站、此电脑、控制面板、设置）、读工作区下的 Office 文档、联网搜索、查本机时间。需要时先调用工具，不要凭空猜测。');
   parts.push('当前权限：' + (PERMISSION_TEXT[options.permission] || PERMISSION_TEXT.standard));
   parts.push('powershell/cmd 工具只做只读诊断（Get-Process/Get-Service/Get-NetTCPConnection/Get-ChildItem/Test-Path 等；CMD 支持 dir/type/where/ipconfig/tasklist/netstat/systeminfo/findstr/ping）。需要写入、删除、安装、移动、启动程序或任意系统命令时，必须调用 run_command（执行前会请求用户确认，仅在 full/auto 权限下可用），不要假装执行；用 open_folder 可在资源管理器打开文件夹。');
   if (options.autoComputerUse === true) parts.push('Auto Computer Use (Beta) 已开启：你可以看屏幕并用鼠标/键盘控制电脑（由你自主判断何时需要；仅在必须操作图形界面、普通工具无法完成时使用；每次点击会保存前后截图并在桌面显示可见的虚拟鼠标点击）。');
   else parts.push('Auto Computer Use (Beta) 未开启：不要使用鼠标/键盘自动化（click_text/type_text/press_key/computer_click/computer_plan 均不可用）；如果任务必须操作图形界面，请提示用户勾选输入框下方的 Auto Computer Use (Beta) 后再试。');
   parts.push('联网检索：web_search 的 arg 必须是简短关键词（不是整句问题）；工具会返回提取后的关键词、过滤排序后的标题/链接/摘要；需要核实细节时用 web_fetch 读链接原文；结果与问题无关就忽略并明确说明，禁止编造来源或链接。');
-  parts.push('本机信息：需要系统版本/CPU/内存/GPU/磁盘/屏幕分辨率/用户目录时调用 system_info，不要猜测；常用位置包括用户目录下的 Desktop、Downloads、Documents 以及工作区 D:\\AI。');
+  parts.push('本机信息：需要系统版本/CPU/内存/GPU/磁盘/屏幕分辨率/用户目录时调用 system_info，不要猜测；常用位置包括用户目录下的 Desktop、Downloads、Documents 以及当前工作区 ' + getWorkspace() + '。');
   const skills = loadSkills().filter((s) => options.skills.includes(s.id));
   if (skills.length) parts.push('启用技能：\n' + skills.map((s) => `【${s.name}】\n${s.body}`).join('\n\n'));
   if (options.plugins.length) {
@@ -423,7 +442,7 @@ async function runAgentTool(name, arg) {
       return '已在默认浏览器打开 ' + a;
     }
     if (name === 'office_read') {
-      if (!/^d:\\ai\\/i.test(a) || !/\.(docx|xlsx|pptx)$/i.test(a)) return '只支持 D:\\AI 下的 docx/xlsx/pptx';
+      if (!insideWorkspacePath(a) || !/\.(docx|xlsx|pptx)$/i.test(a)) return '只支持工作区内的 docx/xlsx/pptx';
       const { stdout } = await execFileP('python', [PY_TOOLS, 'office_read', '--path', a], { timeout: 20000, windowsHide: true });
       return stdout.slice(0, 1500);
     }
@@ -459,7 +478,7 @@ async function agentLoop(messages, emit, maxSteps = 3) {
       : '（无）';
     const prompt = '你是 boethos 的执行器，只输出一行 JSON，不要解释。\n'
       + '格式：{"tool":"工具名","arg":"参数"}；已经能直接回答时输出 {"tool":"done","arg":""}。\n'
-      + '可用工具：outlook_read（读取本机 Outlook 当前阅读窗格）、open_app（任意应用或系统位置，如 steam/回收站/此电脑/控制面板/设置/微信/记事本）、open_url、office_read（D:\\AI 下 docx/xlsx/pptx）、web_search、time、click_text（点击屏幕上的文字）、type_text（向当前焦点输入文字）、press_key（Enter/Tab/Esc/Up/Down/Backspace/F5）、wait（秒数）。\n'
+      + '可用工具：outlook_read（读取本机 Outlook 当前阅读窗格）、open_app（任意应用或系统位置，如 steam/回收站/此电脑/控制面板/设置/微信/记事本）、open_url、office_read（工作区下 docx/xlsx/pptx）、web_search、time、click_text（点击屏幕上的文字）、type_text（向当前焦点输入文字）、press_key（Enter/Tab/Esc/Up/Down/Backspace/F5）、wait（秒数）。\n'
       + '网易云放歌：open_app cloudmusic → wait 6 → click_text 搜索 → type_text 歌名 → press_key Enter → wait 2 → click_text 播放。没有歌名时先 open_app cloudmusic 再 done。\n'
       + '工具失败就直接输出 done，不要用其它工具顶替。\n\n'
       + '最近对话：\n' + recent + '\n\n已执行结果：\n' + history;
@@ -835,10 +854,36 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/toolpacks' && req.method === 'GET') {
     return json(res, 200, { ok: true, packs: packSummary(), projectRoot: process.env.BOETHOS_PROJECT_ROOT || null, mcp: process.env.BOETHOS_MCP !== '0', codingMaxSteps: Number(process.env.BOETHOS_CODING_MAX_STEPS) || 24 });
   }
+  if (url.pathname === '/api/workspace' && req.method === 'GET') {
+    return json(res, 200, { ok: true, workspace: getWorkspace(), default: DEFAULT_WORKSPACE, stateFile: workspaceStateFile() });
+  }
+  if (url.pathname === '/api/workspace' && req.method === 'POST') {
+    return readBody(req).then((raw) => {
+      try {
+        const body = JSON.parse(raw || '{}');
+        const ws = setWorkspace(String(body.path || ''));
+        return json(res, 200, { ok: true, workspace: ws, default: DEFAULT_WORKSPACE });
+      } catch (e) {
+        return json(res, 400, { ok: false, error: String(e && e.message || e).slice(0, 300) });
+      }
+    }).catch(() => json(res, 400, { ok: false, error: 'invalid body' }));
+  }
+  if (url.pathname === '/api/workspace/pick' && req.method === 'POST') {
+    return (async () => {
+      try {
+        const picked = await pickWorkspaceFolder();
+        if (!picked) return json(res, 200, { ok: false, canceled: true });
+        const ws = setWorkspace(picked);
+        return json(res, 200, { ok: true, workspace: ws, default: DEFAULT_WORKSPACE });
+      } catch (e) {
+        return json(res, 400, { ok: false, error: String(e && e.message || e).slice(0, 300) });
+      }
+    })();
+  }
   if (url.pathname === '/api/health') {
     let taskStats = {};
     try { taskStats = Tasks.stats(); } catch { }
-    return json(res, 200, { ok: true, upstream: UPSTREAM, tunedUpstream: TUNED_UPSTREAM, routing: ROUTING, lifecycle: LIFECYCLE, uiClients: uiClients.size, time: new Date().toISOString(), tasks: taskStats });
+    return json(res, 200, { ok: true, upstream: UPSTREAM, tunedUpstream: TUNED_UPSTREAM, routing: ROUTING, lifecycle: LIFECYCLE, uiClients: uiClients.size, workspace: getWorkspace(), time: new Date().toISOString(), tasks: taskStats });
   }
   if (url.pathname === '/api/skills') {
     if (req.method !== 'GET') return json(res, 405, { error: 'GET only' });

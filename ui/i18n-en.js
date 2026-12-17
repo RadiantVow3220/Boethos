@@ -28,6 +28,12 @@ window.BOETHOS_I18N_EN = {
   "后台": "Background",
   "诊断": "Check",
   "环境诊断": "Environment check",
+  "工作区": "Workspace",
+  "选择工作区文件夹": "Choose workspace folder",
+  "浏览…": "Browse…",
+  "应用": "Apply",
+  "恢复默认": "Restore default",
+  "文件、终端、写操作只能访问此目录；更改立即生效并保存，下次启动沿用。": "Files, terminals and writes are limited to this directory; changes apply immediately and persist across launches.",
   "↵ 发送": "↵ Send",
   "发送": "Send",
 

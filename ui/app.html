@@ -1453,6 +1453,20 @@ label.pop-row{cursor:pointer}
       </div>
 
       <div class="field">
+        <label class="field-label" for="optWorkspace">工作区</label>
+        <div style="display:flex;gap:6px">
+          <input class="text-input" id="optWorkspace" type="text" placeholder="D:\AI" autocomplete="off" spellcheck="false">
+          <button class="tool-btn" id="btnWorkspacePick" type="button" title="选择工作区文件夹">浏览…</button>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
+          <button class="tool-btn" id="btnWorkspaceApply" type="button">应用</button>
+          <button class="tool-btn" id="btnWorkspaceReset" type="button">恢复默认</button>
+          <span class="field-note" id="workspaceMsg" style="margin:0"></span>
+        </div>
+        <p class="field-note">文件、终端、写操作只能访问此目录；更改立即生效并保存，下次启动沿用。</p>
+      </div>
+
+      <div class="field">
         <span class="field-label" id="lblSize">字号</span>
         <div class="seg" role="group" aria-labelledby="lblSize">
           <button type="button" data-size-val="s" aria-pressed="false">小</button>
@@ -3484,6 +3498,7 @@ function openSettings(focusClose) {
   scrim.hidden = false;
   sheet.setAttribute("aria-hidden", "false");
   $("#btnSettings").setAttribute("aria-expanded", "true");
+  refreshWorkspaceField();
   if (focusClose) window.setTimeout(() => $("#btnCloseSettings").focus(), 40);
 }
 function closeSettings() {
@@ -4339,6 +4354,84 @@ async function bootDoctor() {
   if (btn) btn.addEventListener("click", () => loadDoctorIntoDialog(false));
 }
 
+/* ================= 工作区选择 ================= */
+const wsT = (zh, en) => (uiLang() === "en" ? en : zh);
+let workspaceInfo = null;
+
+function setWorkspaceMessage(text, state) {
+  const el = $("#workspaceMsg");
+  if (!el) return;
+  el.textContent = text || "";
+  el.style.color = state === false ? "var(--danger)" : state === true ? "var(--ok)" : "var(--ink-3)";
+}
+
+async function refreshWorkspaceField() {
+  const input = $("#optWorkspace");
+  if (!input) return;
+  try {
+    const r = await fetch("/api/workspace", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    workspaceInfo = j;
+    if (document.activeElement !== input) input.value = j.workspace || "";
+    input.placeholder = j.default || "D:\\AI";
+  } catch (e) {
+    setWorkspaceMessage(wsT("无法读取工作区设置", "Cannot read workspace setting"), false);
+  }
+}
+
+async function applyWorkspace(path) {
+  const p = String(path == null ? "" : path).trim();
+  if (!p) { setWorkspaceMessage(wsT("请输入文件夹路径", "Enter a folder path"), false); return false; }
+  setWorkspaceMessage(wsT("正在应用…", "Applying…"), null);
+  try {
+    const r = await fetch("/api/workspace", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: p }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || ("HTTP " + r.status));
+    workspaceInfo = Object.assign({}, workspaceInfo || {}, j);
+    const input = $("#optWorkspace");
+    if (input) input.value = j.workspace || p;
+    setWorkspaceMessage(wsT("已应用：", "Applied: ") + (j.workspace || p), true);
+    return true;
+  } catch (e) {
+    setWorkspaceMessage(wsT("应用失败：", "Apply failed: ") + String(e && e.message || e), false);
+    return false;
+  }
+}
+
+{
+  const pick = $("#btnWorkspacePick");
+  const apply = $("#btnWorkspaceApply");
+  const reset = $("#btnWorkspaceReset");
+  const input = $("#optWorkspace");
+  if (input) input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyWorkspace(input.value); } });
+  if (apply) apply.addEventListener("click", () => applyWorkspace(input ? input.value : ""));
+  if (reset) reset.addEventListener("click", async () => {
+    if (!workspaceInfo) await refreshWorkspaceField();
+    const d = (workspaceInfo && workspaceInfo.default) || "D:\\AI";
+    if (input) input.value = d;
+    await applyWorkspace(d);
+  });
+  if (pick) pick.addEventListener("click", async () => {
+    if (pick.disabled) return;
+    pick.disabled = true;
+    setWorkspaceMessage(wsT("请在弹窗中选择文件夹…", "Choose a folder in the dialog…"), null);
+    try {
+      const r = await fetch("/api/workspace/pick", { method: "POST" });
+      const j = await r.json().catch(() => ({}));
+      if (j.canceled) { setWorkspaceMessage(wsT("已取消", "Canceled"), null); return; }
+      if (!r.ok || !j.ok) throw new Error(j.error || ("HTTP " + r.status));
+      workspaceInfo = Object.assign({}, workspaceInfo || {}, j);
+      if (input) input.value = j.workspace || input.value;
+      setWorkspaceMessage(wsT("已应用：", "Applied: ") + (j.workspace || ""), true);
+    } catch (e) {
+      setWorkspaceMessage(wsT("选择失败：", "Pick failed: ") + String(e && e.message || e), false);
+    } finally {
+      pick.disabled = false;
+    }
+  });
+}
+
 /* ================= 启动 ================= */
 (function boot() {
   applySettings();
@@ -4415,6 +4508,7 @@ async function bootDoctor() {
     btnSide.setAttribute("aria-expanded", "true");
   }
   scrim.hidden = true;
+  refreshWorkspaceField();
   bootDoctor();
 })();
 </script>
