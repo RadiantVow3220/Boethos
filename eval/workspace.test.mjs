@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'boethos-workspace-test-'));
+const rawTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'boethos-workspace-test-'));
+// Windows CI 的 %TEMP% 可能带 8.3 短名（RUNNER~1）；配置层会存 realpath，测试路径必须与之一致。
+const tmp = fs.realpathSync.native(rawTmp);
 const initial = path.join(tmp, 'default-ws');
 fs.mkdirSync(initial, { recursive: true });
 const oldWorkspace = process.env.BOETHOS_WORKSPACE;
