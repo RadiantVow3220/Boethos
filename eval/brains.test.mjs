@@ -69,6 +69,17 @@ function fakeManager(free = 26000) {
   return { manager, requests };
 }
 
+test('重载低显存：默认专家在内存，小显存也能通过准入', async () => {
+  const { manager } = fakeManager(4200);
+  const s = await manager.status();
+  assert.equal(s.cpuMoe, true);
+  assert.equal(s.layers, 30);
+  assert.ok(s.loadMiB <= 2500, `load MiB=${s.loadMiB}`);
+  assert.ok(s.reserveMiB + s.loadMiB <= 4200, `需 ${s.reserveMiB + s.loadMiB} MiB`);
+  const session = await manager.open();
+  session.close();
+});
+
 test('显存不足前置拦截，busy 期间不接受第二个会话，取消可释放', async () => {
   const low = fakeManager(500);
   await assert.rejects(low.manager.open(), /显存/);

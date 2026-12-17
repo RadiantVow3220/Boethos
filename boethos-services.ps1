@@ -10,6 +10,16 @@ $tunedPort = 11714
 $handsPort = 11710
 $uiPort = 8787
 
+# 重载（Qwen4）低显存默认：让 Ollama 的 llama.cpp runner 把 MoE 专家权重放系统内存，
+# 显存只放注意力/共享层与 KV。runner 与 boethos-server 都继承这里的变量；BOETHOS_QWEN4_CPU_MOE=0 可关闭。
+if ($env:BOETHOS_QWEN4_CPU_MOE -eq '0') {
+  $env:BOETHOS_QWEN4_CPU_MOE = '0'
+  $env:LLAMA_ARG_CPU_MOE = '0'
+} else {
+  $env:BOETHOS_QWEN4_CPU_MOE = '1'
+  $env:LLAMA_ARG_CPU_MOE = '1'
+}
+
 function Test-Port {
   param([int]$Port)
   try {
@@ -72,8 +82,15 @@ if (Test-Path $tunedModel) {
 # 启动守护进程而非预加载模型；已有 Ollama 监听时不替换，也不拉取权重。
 if ($env:BOETHOS_ROUTING -ne '0' -and $env:BOETHOS_QWEN4_ENABLED -ne '0' -and
     (-not $env:BOETHOS_QWEN4_PORT -or $env:BOETHOS_QWEN4_PORT -eq '11434')) {
-  $startQwen = 'D:\AI\Start-Qwen4.cmd'
-  if (Test-Path -LiteralPath $startQwen -PathType Leaf) {
+  $startQwen = $env:BOETHOS_QWEN4_START
+  if (-not $startQwen -or -not (Test-Path -LiteralPath $startQwen -PathType Leaf)) {
+    $startQwen = @(
+      (Join-Path $root 'Start-Qwen4.cmd'),
+      'D:\AI\Start-Qwen4.cmd',
+      'D:\AI\organized\other\Start-Qwen4.cmd'
+    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+  }
+  if ($startQwen -and (Test-Path -LiteralPath $startQwen -PathType Leaf)) {
     try { $null = Invoke-RestMethod 'http://127.0.0.1:11434/api/version' -TimeoutSec 2 }
     catch {
       try {
@@ -82,6 +99,8 @@ if ($env:BOETHOS_ROUTING -ne '0' -and $env:BOETHOS_QWEN4_ENABLED -ne '0' -and
       }
       catch { Write-Warning 'Optional Qwen4 service unavailable' }
     }
+  } else {
+    Write-Warning 'Start-Qwen4.cmd not found; start Ollama manually for 重载 (set LLAMA_ARG_CPU_MOE=1)'
   }
 }
 

@@ -70,7 +70,9 @@
 |---|---|
 | 日常 | 4B Base 回答；原有 Work 由 v3 选择工具，最终回答保持 Base。 |
 | 集群 | 0.8B 分片提取、4B 合并。短输入分别提取与核对；长文本按段交给两个并行请求，按原顺序归并。限 10 万字符，摘要不替代原始数据。 |
-| 重载 | 本机 Qwen4 直接生成代码、方案以及工作结果。聊天只生成回答；打开 Work 可读文本、读 Office 和经确认写文本。不自动执行生成的代码或构建命令。 |
+| 重载 | 本机 Qwen4 直接生成代码、方案以及工作结果。**默认低显存：MoE 专家权重在系统内存，显存只放注意力/共享层与 KV**（实测 30 层约 1.7GB 显存 / ~36 t/s；旧模式约 15.8GB / ~43 t/s）。聊天只生成回答；打开 Work 可读文本、读 Office 和经确认写文本。不自动执行生成的代码或构建命令。 |
+
+**重载低显存（默认）**：boethos 启动 Ollama 时会设置 `LLAMA_ARG_CPU_MOE=1`，把 MoE 专家权重留在系统内存；显存只放注意力/共享层和 KV。本机 RTX 5090 实测（32K 上下文、`num_gpu=30`）：**显存约 1.7GB、生成约 36 t/s**；旧的全层显存模式约 **15.8GB、43 t/s**。这解决的是小显存，不是小内存：`qwen4:35b-a3b-q4_K_M` 实际为 **56.4B 总参**（`ollama show`），Q4_K_M 权重 33.6GB + 0.84GB projector，建议系统内存 ~40GB 起；16GB 内存会依赖页面文件，速度会明显下降。若在你的终端手动启动 Ollama（不由 boethos 拉起），请先执行 `set LLAMA_ARG_CPU_MOE=1` 再 `ollama serve`；想要旧的高速大显存模式可设 `BOETHOS_QWEN4_CPU_MOE=0`。
 
 **如何试用**
 
@@ -86,8 +88,11 @@
 | `BOETHOS_TUNED_UPSTREAM` | `http://127.0.0.1:11714/v1/chat/completions` |
 | `BOETHOS_QWEN4_ENABLED` | `1`；设 `0` 停用专业附脑，自动档相关请求转回 4B |
 | `BOETHOS_QWEN4_PORT` / `BOETHOS_QWEN4_MODEL` | `11434` / `qwen4:35b-a3b-q4_K_M`；仅回环地址 |
-| `BOETHOS_QWEN4_GPU_LAYERS` | `30`，32K 上下文，单并发。针对本机 5090 调整，其他硬件需测量 |
-| `BOETHOS_QWEN4_LOAD_MB` / `BOETHOS_GPU_RESERVE_MB` | 默认 30 层冷加载估计 `16700` MiB，余量 `4096` MiB；读取 GPU 0 的 `nvidia-smi`，读取失败暂停重载。属于准入估计而非强制显存上限 |
+| `BOETHOS_QWEN4_GPU_LAYERS` | `30`（41 层中放显存的注意力/共享层数）；其余层与全部 MoE 专家留在系统内存；32K 上下文、单并发 |
+| `BOETHOS_QWEN4_CPU_MOE` | `1`（默认，低显存：专家权重在 CPU 内存）；设 `0` 关闭卸载，恢复全层显存模式（大显存更快） |
+| `LLAMA_ARG_CPU_MOE` | `boethos-services.ps1` 启动 Ollama 时设为 `1`（Ollama runner 继承）；手动启动 Ollama 时也需自行设置；可用 `LLAMA_ARG_N_CPU_MOE=N` 做部分层卸载 |
+| `BOETHOS_QWEN4_START` | 可选：自定义 `Start-Qwen4.cmd` 路径；默认在仓库根、`D:\AI`、`D:\AI\organized\other` 查找 |
+| `BOETHOS_QWEN4_LOAD_MB` / `BOETHOS_GPU_RESERVE_MB` | 低显存默认：加载估算 `900 + 45×layers` MiB（30 层=2250 MiB，实测约 1.7GB），预留 `1024` MiB；`BOETHOS_QWEN4_CPU_MOE=0` 时恢复旧估算（30 层 16700 MiB、预留 4096 MiB）。可覆盖；属于准入估计而非强制显存上限 |
 | `BOETHOS_QWEN4_IDLE_MIN` | `5`，Ollama keep_alive；v3 由本机 llama.cpp 启动参数在 20 秒空闲后休眠 |
 | `BOETHOS_ROUTING` | 设 `0` 强制 Base 对照，不走 v3/集群/重载 |
 
