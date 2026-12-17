@@ -34,18 +34,22 @@
 
 要求：Windows 10/11、Node.js 22+（推荐 24）、llama.cpp b12722。**模型文件不随仓库分发**（GitHub 单文件 100MB / Release 单附件 2GiB 限制；原因与全部下载方式见 [docs/MODELS.md](docs/MODELS.md)）。
 
-**先下载模型（必需）**：在仓库根目录运行
+**一键安装（推荐）**：在仓库根目录双击 `boethos-setup.cmd`，或运行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\download-models.ps1
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
 
-它会下载并校验：
-- 4B 主脑 `Qwen3.5-4B-Q4_K_M`（约 2.55GiB）→ `D:\AI\Models\qwen3.5-4b\Qwen3.5-4B-Q4_K_M.gguf`
-- 0.8B 手脚 `Qwen3.5-0.8B-Q4_K_M`（约 508MiB）→ `D:\AI\Models\qwen3.5-0.8b\Qwen3.5-0.8B-Q4_K_M.gguf`
-- **boethos v3** 微调模型（2.55GiB，Work/工具选择必需）→ `<仓库>\train\out-boethos-v3-Q4_K_M.gguf`。v3 受 GitHub Release 单附件 2GiB 限制，以 Release `v0.1.1-basalt.1` 的两个分卷发布；脚本会自动下载、合并并校验 SHA-256。
+脚本会按当前分支和 GPU 自动选择重载后端（本 `main` 分支用 Ollama；`basalt` 分支 + Blackwell 用 Basalt；其他情况回退 Ollama），并依次下载/配置：
 
-Qwen4 重载（Ollama `qwen4:35b-a3b-q4_K_M`，33.6GB）和 Basalt STQ 包（24.68GiB）属于更大的第三方权重，不在脚本内；分别见 [docs/MODELS.md](docs/MODELS.md) 和 [Basalt 分支文档](https://github.com/RadiantVow3220/Boethos/blob/basalt/docs/BASALT.md)。也可以不用脚本，按该文档手动下载或把 `boethos-services.ps1` 中的路径/环境变量（`BOETHOS_UPSTREAM`、`BOETHOS_HANDS_URL`、`BOETHOS_TUNED_UPSTREAM`、`BOETHOS_VL_URL`）改成你自己的 OpenAI 兼容端点。`tools/boethos_tools.py` 的 Office 读取与网页搜索需要 Python 3 + `requests beautifulsoup4 lxml openpyxl python-docx python-pptx`。
+- llama.cpp b12722（CUDA 13.5 Windows 版）；
+- Qwen3.5-4B、0.8B 基础模型与 **boethos v3** 微调模型（约 5.6GB；v3 分卷下载、合并并校验 SHA-256）；
+- 本分支的 Ollama 路线：0.40.22 + `qwen4:35b-a3b-q4_K_M`（约 34.7GB）+ `Start-Qwen4.cmd`（`basalt` 分支则改为 v0.8.0 + Qwen4 STQ-2.500bpw-8GB 包 + Python 环境）；
+- 写入模型/Ollama/Basalt 路径等用户环境变量（加 `-NoPersistEnv` 可关闭）。
+
+需要 Node.js 22+ 和系统自带的 `curl.exe`。下载量：Ollama 路线约 40GB、Basalt 路线约 30GB，请预留磁盘；下载中断后重跑可续传。常用选项：`-Backend ollama`、`-SkipQwen4`、`-SkipModels`、`-SkipLlamaCpp`、`-NoPersistEnv`、`-DryRun`（`basalt` 分支额外支持 `-Backend basalt`、`-SkipBasaltModel`）。只想下载模型可用 `scripts\download-models.ps1`。
+
+分步/手动说明见 [docs/MODELS.md](docs/MODELS.md) 和 [Basalt 分支文档](https://github.com/RadiantVow3220/Boethos/blob/basalt/docs/BASALT.md)。也可以把 `boethos-services.ps1` 中的路径/环境变量（`BOETHOS_UPSTREAM`、`BOETHOS_HANDS_URL`、`BOETHOS_TUNED_UPSTREAM`、`BOETHOS_VL_URL`）改成你自己的 OpenAI 兼容端点。`tools/boethos_tools.py` 的 Office 读取与网页搜索需要 Python 3 + `requests beautifulsoup4 lxml openpyxl python-docx python-pptx`（一键脚本不安装这些 Python 包）。
 
 1. 启动本地模型（llama.cpp）：
    - 4B 主脑：`http://127.0.0.1:11711`
