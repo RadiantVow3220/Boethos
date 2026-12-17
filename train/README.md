@@ -1,5 +1,7 @@
 # 训练计划（对话 + 工具选择）
 
+> **v3 权重下载**：已发布的 `out-boethos-v3-Q4_K_M.gguf`（2.55GiB）在 GitHub Release `v0.1.1-basalt.1`（因 GitHub 附件限制分成两个 <2GiB 分卷）；在仓库根目录运行 `scripts\download-models.ps1` 即可下载、合并并校验。详见 [docs/MODELS.md](../docs/MODELS.md)。训练脚本和数据仍在本目录。
+
 目标：让 4B 在 boethos 场景里**不答非所问**、**选对工具**。不训练世界知识和复杂推理。
 
 ## 为什么先训这两个

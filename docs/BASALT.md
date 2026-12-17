@@ -6,7 +6,7 @@
 - **Qwen4-35B-A3B STQ-2.500bpw-8GB** 模型包（Apache-2.0，24.68 GiB，面向 8GB 显存档）；
 - 普通显卡（非 Blackwell）继续走 Ollama 低显存模式，或强制回退 Ollama。
 
-Basalt 本身不随仓库分发；模型权重也不随仓库分发。
+Basalt 引擎、Qwen4 模型包、基础模型（Qwen3.5-4B/0.8B）和 boethos v3 微调模型都不随 git 仓库分发；基础模型与 v3 的下载脚本/SHA-256 见 [MODELS.md](MODELS.md)，Basalt 与 Qwen4 STQ 模型包的安装在下方。
 
 ## 为什么
 
