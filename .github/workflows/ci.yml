@@ -18,12 +18,14 @@ jobs:
           node --check agent-tools.mjs
           node --check agent-db.mjs
           node --check agent-jobs.mjs
+          node --check boethos-config.mjs
           node --check boethos-server.mjs
           node --check doctor.mjs
+          node --check tool-registry.mjs
           node --check eval/run.mjs
-      - name: unit tests (doctor + i18n)
+      - name: unit tests (doctor + i18n + workspace)
         run: |
-          node --test eval/doctor.test.mjs eval/i18n.test.mjs
+          node --test eval/doctor.test.mjs eval/i18n.test.mjs eval/workspace.test.mjs
       - name: eval (needs local models, skipped on hosted runner)
         if: ${{ vars.BOETHOS_EVAL_URL != '' }}
         run: node eval/run.mjs --url ${{ vars.BOETHOS_EVAL_URL }}
