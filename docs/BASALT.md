@@ -37,6 +37,8 @@ Basalt 引擎、Qwen4 模型包、基础模型（Qwen3.5-4B/0.8B）和 boethos v
 
 ## 安装 Basalt 和模型
 
+**最快方式**：在仓库根目录双击 `boethos-setup.cmd`，或运行 `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`。在 `basalt` 分支 + Blackwell GPU 上，它会自动下载 llama.cpp、基础模型、v3、Basalt v0.8.0 和 Qwen4 STQ-8GB，创建 `qwen4-stq8.json`、Python 环境与 CUDA DLL 配置，并写入用户环境变量；检测到非 Blackwell 或主分支时会改为安装 Ollama 路线。可用 `-Backend basalt` 强制；详见 [MODELS.md](MODELS.md)。下面的手动步骤用于排查或自定义路径。
+
 以下路径是默认值，均可用环境变量覆盖（见下表）。
 
 1. 下载 [Basalt v0.8.0 Windows x64](https://github.com/jesdga95/basalt/releases/tag/v0.8.0)（`basalt-v0.8.0-windows-x64.zip`），解压到例如：

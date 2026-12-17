@@ -29,7 +29,45 @@ SHA-256：
 
 只有 **v3** 是本项目训练的权重（基座 Qwen3.5-4B，Apache-2.0；仓库代码 MIT，训练脚本/数据在 `train/`）。其余都是第三方权重，按其原始许可证分发。
 
-## 一键下载（必需部分）
+## 全自动安装（推荐）
+
+不想手动装运行时和模型时，在仓库根目录双击 `boethos-setup.cmd`，或执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+```
+
+它会完成下面全部步骤（已存在且校验通过的文件会跳过）：
+
+1. **llama.cpp b12722** + CUDA 13.5 运行库 → `D:\AI\tools\llama.cpp\dist-b12722\`；
+2. **Qwen3.5-4B / 0.8B + boethos v3** → 调用 `scripts\download-models.ps1`（下载、合并 v3 分卷、SHA-256 校验）；
+3. **重载后端**（按分支/GPU 自动选择，也可用 `-Backend` 指定）：
+   - **Basalt**（`basalt` 分支 + NVIDIA Blackwell，或已装好 Basalt）：Basalt v0.8.0、`uv sync` 的 Python 环境、CUDA 13 DLL、Qwen4 STQ-2.500bpw-8GB 模型包、`qwen4-stq8.json`，并运行 `basalt doctor`；
+   - **Ollama**（其他情况/主分支/无 Blackwell）：Ollama 0.40.22、`Start-Qwen4.cmd`、启动服务、`ollama pull qwen4:35b-a3b-q4_K_M`；
+4. 写入用户环境变量 `BOETHOS_LLAMA_EXE`、`BOETHOS_LLAMA_MODEL`、`BOETHOS_HANDS_MODEL`、`BOETHOS_TUNED_MODEL`，以及 `BOETHOS_BASALT_EXE` / `BOETHOS_BASALT_CONFIG` 或 `BOETHOS_QWEN4_START`；显式 `-Backend` 时还写 `BOETHOS_QWEN4_BACKEND`。
+
+要求：Windows 10/11 x64、Node.js 22+、`curl.exe`、能访问 GitHub / Hugging Face / Ollama 模型库的网络。下载量约 30GB（Basalt）或 40GB（Ollama），耗时长；中断后重跑可续传（Ollama 模型走 Ollama 自身续传）。脚本**不安装** Node、llama 工具的 Python 依赖或 Windows 之外的运行时。
+
+常用开关：
+
+```powershell
+# 强制某个重载后端（否则 auto）
+powershell -File scripts\setup.ps1 -Backend basalt
+powershell -File scripts\setup.ps1 -Backend ollama
+
+# 只取消某个大模型下载
+powershell -File scripts\setup.ps1 -SkipBasaltModel     # 只装 Basalt 运行时/配置
+powershell -File scripts\setup.ps1 -SkipQwen4           # 只装 Ollama/建 Start-Qwen4，不拉 34.7GB
+# 跳过 llama.cpp / 基础+v3 / 整个重载运行时
+powershell -File scripts\setup.ps1 -SkipLlamaCpp -SkipModels -SkipOllama
+# 不改用户环境变量 / 只预览
+powershell -File scripts\setup.ps1 -NoPersistEnv
+powershell -File scripts\setup.ps1 -DryRun
+```
+
+> 注意：Ollama 路线需要启动 Ollama 服务；脚本生成的 `D:\AI\Start-Qwen4.cmd` 已设置 `OLLAMA_MODELS=D:\AI\Models\Qwen4-local\weights`、`OLLAMA_HOST=127.0.0.1:11434`、`LLAMA_ARG_CPU_MOE=1`。Basalt 路线不依赖 Ollama。
+
+## 一键下载（仅模型）
 
 在仓库根目录执行：
 
