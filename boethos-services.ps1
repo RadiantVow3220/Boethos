@@ -36,7 +36,7 @@ function Test-UiService {
 # 用 .NET Process.Start（UseShellExecute=false）启动后台进程：
 # 不经过 ShellExecute，窗口脚本/后台任务里也不会被 Start-Process 卡住；子进程继承当前环境变量。
 function Start-Detached {
-  param([string]$FilePath, [string]$Arguments = '', [string]$WorkingDirectory = '')
+  param([string]$FilePath, [string]$Arguments = '', [string]$WorkingDirectory = '', [hashtable]$ExtraEnv = @{})
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $FilePath
   $psi.Arguments = $Arguments
@@ -44,6 +44,7 @@ function Start-Detached {
   $psi.CreateNoWindow = $true
   $psi.WindowStyle = 'Hidden'
   if ($WorkingDirectory) { $psi.WorkingDirectory = $WorkingDirectory }
+  foreach ($k in $ExtraEnv.Keys) { $psi.EnvironmentVariables[$k] = [string]$ExtraEnv[$k] }
   try {
     [System.Diagnostics.Process]::Start($psi) | Out-Null
     return $true
@@ -79,8 +80,54 @@ if (Test-Path $tunedModel) {
   $tunedOk = Test-Port $tunedPort
 }
 
+# ===== 可选 Basalt 重载后端（NVIDIA Blackwell / RTX 50 系）=====
+# BOETHOS_QWEN4_BACKEND=auto（默认）：检测到 Basalt 就启动/复用它，否则回退 Ollama。
+# basalt：强制 Basalt（不可用时不回退，重载会明确报错）；ollama：只用 Ollama。
+$qwenBackend = if ($env:BOETHOS_QWEN4_BACKEND) { $env:BOETHOS_QWEN4_BACKEND.Trim().ToLower() } else { 'auto' }
+if ($qwenBackend -notin @('auto', 'ollama', 'basalt')) { $qwenBackend = 'auto' }
+$basaltUrl = if ($env:BOETHOS_BASALT_URL) { $env:BOETHOS_BASALT_URL.TrimEnd('/') } else { 'http://127.0.0.1:8091' }
+$basaltModel = if ($env:BOETHOS_BASALT_MODEL) { $env:BOETHOS_BASALT_MODEL } else { 'qwen4' }
+$basaltExe = if ($env:BOETHOS_BASALT_EXE) { $env:BOETHOS_BASALT_EXE } else { 'D:\AI\tools\basalt-v0.8.0-windows-x64\basalt-v0.8.0-windows-x64\bin\basalt.exe' }
+$basaltConfig = if ($env:BOETHOS_BASALT_CONFIG) { $env:BOETHOS_BASALT_CONFIG } else { 'D:\AI\tools\basalt-v0.8.0-windows-x64\qwen4-stq8.json' }
+$basaltHome = if ($env:BOETHOS_BASALT_HOME) { $env:BOETHOS_BASALT_HOME } else { Join-Path $root 'tmp\basalt-home' }
+$useBasalt = $false
+function Test-Basalt {
+  try {
+    $r = Invoke-RestMethod ($basaltUrl + '/health') -TimeoutSec 2
+    return ($r.service -eq 'basalt')
+  } catch { return $false }
+}
+if ($qwenBackend -in @('auto', 'basalt') -and (Test-Path -LiteralPath $basaltExe -PathType Leaf) -and (Test-Path -LiteralPath $basaltConfig -PathType Leaf)) {
+  if (-not (Test-Basalt)) {
+    try {
+      New-Item -ItemType Directory -Force -Path (Join-Path $basaltHome '.cache\basalt') | Out-Null
+      $basaltRoot = Split-Path (Split-Path $basaltExe -Parent) -Parent
+      $basaltArgs = 'serve --config "' + $basaltConfig + '" --lazy'
+      [void](Start-Detached $basaltExe $basaltArgs $basaltRoot @{ USERPROFILE = $basaltHome; HOME = $basaltHome })
+      for ($i = 0; $i -lt 120; $i++) {
+        Start-Sleep -Milliseconds 500
+        if (Test-Basalt) { break }
+      }
+    } catch { Write-Warning ('Basalt start failed: ' + $_.Exception.Message) }
+  }
+  if (Test-Basalt) { $useBasalt = $true }
+}
+if (-not $useBasalt -and $qwenBackend -eq 'auto' -and (Test-Basalt)) { $useBasalt = $true }
+if ($useBasalt) {
+  $env:BOETHOS_QWEN4_BACKEND = 'basalt'
+  $env:BOETHOS_BASALT_URL = $basaltUrl
+  $env:BOETHOS_BASALT_MODEL = $basaltModel
+} elseif ($qwenBackend -eq 'basalt') {
+  Write-Warning ('Basalt backend forced but unavailable: exe=' + $basaltExe + ' config=' + $basaltConfig + ' url=' + $basaltUrl)
+  $env:BOETHOS_QWEN4_BACKEND = 'basalt'
+  $env:BOETHOS_BASALT_URL = $basaltUrl
+  $env:BOETHOS_BASALT_MODEL = $basaltModel
+} else {
+  $env:BOETHOS_QWEN4_BACKEND = 'ollama'
+}
+
 # 启动守护进程而非预加载模型；已有 Ollama 监听时不替换，也不拉取权重。
-if ($env:BOETHOS_ROUTING -ne '0' -and $env:BOETHOS_QWEN4_ENABLED -ne '0' -and
+if ($env:BOETHOS_QWEN4_BACKEND -ne 'basalt' -and $env:BOETHOS_ROUTING -ne '0' -and $env:BOETHOS_QWEN4_ENABLED -ne '0' -and
     (-not $env:BOETHOS_QWEN4_PORT -or $env:BOETHOS_QWEN4_PORT -eq '11434')) {
   $startQwen = $env:BOETHOS_QWEN4_START
   if (-not $startQwen -or -not (Test-Path -LiteralPath $startQwen -PathType Leaf)) {

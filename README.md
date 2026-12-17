@@ -5,6 +5,8 @@
 > 目标不是"更强的聊天"，而是"真的替你动手，且数据不出本机"。
 
 > **Windows 启动器**：双击仓库根目录的 **`boethos.lnk`** 即可启动（自动准备本地服务并打开应用窗口）。如果仓库不在 `D:\AI\boethos`，请改用 `boethos-ui.cmd`（脚本按自身所在目录定位）。
+>
+> **Basalt 可选分支**：本分支 `basalt` 基于 `v0.1.1`（并包含之后的 Ollama 低显存修复），为小显存 RTX 50 系（Blackwell）用户提供可选的 Basalt 重载后端；默认自动检测，没有 Basalt 时回退 Ollama。详见 [docs/BASALT.md](docs/BASALT.md)。
 
 ## 为什么做它
 
@@ -74,6 +76,8 @@
 
 **重载低显存（默认）**：boethos 启动 Ollama 时会设置 `LLAMA_ARG_CPU_MOE=1`，把 MoE 专家权重留在系统内存；显存只放注意力/共享层和 KV。本机 RTX 5090 实测（32K 上下文、`num_gpu=30`）：**显存约 1.7GB、生成约 36 t/s**；旧的全层显存模式约 **15.8GB、43 t/s**。这解决的是小显存，不是小内存：`qwen4:35b-a3b-q4_K_M` 实际为 **56.4B 总参**（`ollama show`），Q4_K_M 权重 33.6GB + 0.84GB projector，建议系统内存 ~40GB 起；16GB 内存会依赖页面文件，速度会明显下降。若在你的终端手动启动 Ollama（不由 boethos 拉起），请先执行 `set LLAMA_ARG_CPU_MOE=1` 再 `ollama serve`；想要旧的高速大显存模式可设 `BOETHOS_QWEN4_CPU_MOE=0`。
 
+**Basalt 重载（可选，面向小显存 RTX 50 系）**：本分支检测到本地 Basalt + Qwen4 STQ 8GB 包时会自动优先使用（`BOETHOS_QWEN4_BACKEND=auto`），否则回退 Ollama 低显存。Basalt v0.8.0 + STQ-2.500bpw-8GB 实测：冷启动约 **37s**（Ollama 低显存约 101s），首答约 **429 t/s**（引擎内部 decode，32K 上下文）；RTX 5090 上全部专家进显存（cuda0 12.0GiB），8GB 卡按文档专家溢出到内存。需要 Blackwell GPU、CUDA 13 和单独下载 24.68GiB 模型包；安装、配置与限制见 [docs/BASALT.md](docs/BASALT.md)。
+
 **如何试用**
 
 1. 在自动档发送“写一个 JavaScript 函数 twiceK9，把数字翻倍”。随后问“现在几点”，再发“继续刚才的任务，保持函数名，改为三倍”。在同一聊天中用 `brain` 标记保留专业轮次，换任务建议新建聊天。TRACE 显示实际路径及原因。自动选择是本地规则，不是对任意指令的语义保证。
@@ -94,6 +98,9 @@
 | `BOETHOS_QWEN4_START` | 可选：自定义 `Start-Qwen4.cmd` 路径；默认在仓库根、`D:\AI`、`D:\AI\organized\other` 查找 |
 | `BOETHOS_QWEN4_LOAD_MB` / `BOETHOS_GPU_RESERVE_MB` | 低显存默认：加载估算 `900 + 45×layers` MiB（30 层=2250 MiB，实测约 1.7GB），预留 `1024` MiB；`BOETHOS_QWEN4_CPU_MOE=0` 时恢复旧估算（30 层 16700 MiB、预留 4096 MiB）。可覆盖；属于准入估计而非强制显存上限 |
 | `BOETHOS_QWEN4_IDLE_MIN` | `5`，Ollama keep_alive；v3 由本机 llama.cpp 启动参数在 20 秒空闲后休眠 |
+| `BOETHOS_QWEN4_BACKEND` | `auto`（默认）：检测到 Basalt 就优先使用，否则回退 Ollama；`basalt` 强制 Basalt；`ollama` 只用 Ollama |
+| `BOETHOS_BASALT_URL` / `BOETHOS_BASALT_MODEL` | `http://127.0.0.1:8091`（根地址，不带 `/v1`）/ `qwen4`（须匹配 Basalt 配置的 `alias`） |
+| `BOETHOS_BASALT_EXE` / `BOETHOS_BASALT_CONFIG` / `BOETHOS_BASALT_HOME` | 可选：Basalt 可执行文件、配置文件、缓存 HOME 路径；默认值见 [docs/BASALT.md](docs/BASALT.md) |
 | `BOETHOS_ROUTING` | 设 `0` 强制 Base 对照，不走 v3/集群/重载 |
 
 无需模型的测试：`node --test eval/brains.test.mjs eval/auxiliary.test.mjs`（文件写入覆盖用例针对 Windows）。

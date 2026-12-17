@@ -14,7 +14,10 @@ if ($CheckOnly) {
   exit 0
 }
 
-$ports = @(11711, 11710, 11714, 11434, 8787)
+$basaltUrl = if ($env:BOETHOS_BASALT_URL) { $env:BOETHOS_BASALT_URL } else { 'http://127.0.0.1:8091' }
+$basaltPort = 8091
+try { $basaltUri = [uri]$basaltUrl; if ($basaltUri.Port -gt 0) { $basaltPort = $basaltUri.Port } } catch { }
+$ports = @(11711, 11710, 11714, 11434, 8787, $basaltPort) | Sort-Object -Unique
 $stateDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'boethos' } else { Join-Path $root 'tmp' }
 $statePath = Join-Path $stateDir 'lifecycle.json'
 
@@ -46,6 +49,7 @@ if ($before[11434] -eq 0) {
 # 11710/11711/11714/8787 是 boethos 自己的端口：即使启动前已在运行也纳入（例如上一次没清理干净、
 # 开机自启或快速双击启动器造成的竞态），保证关窗后不会留下 llama-server。
 # 11434 可能被其它应用共用，只记录本次由无到有启动的 Ollama。
+# Basalt（可选重载后端，默认端口 8091）同样只记录本次启动的进程；你自己先开的 Basalt 不会因关窗被杀。
 $adoptPorts = @(11711, 11710, 11714, 8787)
 $owned = @()
 foreach ($p in $ports) {
