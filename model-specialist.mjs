@@ -6,14 +6,19 @@ import { registry } from './model-router.mjs';
 
 const exec = promisify(execFile);
 const cfg = registry.deep;
+// 低显存模式（默认）：MoE 专家权重留在系统内存，显存只放注意力/共享层与 KV。
+// 由 boethos-services.ps1 通过 LLAMA_ARG_CPU_MOE=1 传给 Ollama runner；BOETHOS_QWEN4_CPU_MOE=0 可关闭。
+const cpuMoe = process.env.BOETHOS_QWEN4_CPU_MOE !== '0';
 const bounded = (key, fallback, min, max) => {
   const n = Number(process.env[key]);
   return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
 };
 const layers = bounded('BOETHOS_QWEN4_GPU_LAYERS', 30, 0, 41);
-const reserve = bounded('BOETHOS_GPU_RESERVE_MB', 4096, 1024, 65536);
-// 本机 32K 上下文、30 层实测总增量约 16.4 GiB（大于 size_vram）。
-const estimate = bounded('BOETHOS_QWEN4_LOAD_MB', layers === 30 ? 16700 : 2500 + layers * 525, 1024, 131072);
+const reserve = bounded('BOETHOS_GPU_RESERVE_MB', cpuMoe ? 1024 : 4096, 256, 65536);
+// 低显存：30 层 + 所有专家在 CPU 实测 size_vram 约 1.7GB，按层数给 2.25GB 估算（含 KV/余量）。
+// 高显存旧模式（CPU_MOE=0）：30 层全放显存实测约 16.4GiB。
+const loadEstimate = cpuMoe ? Math.max(1024, Math.round(900 + layers * 45)) : (layers === 30 ? 16700 : 2500 + layers * 525);
+const estimate = bounded('BOETHOS_QWEN4_LOAD_MB', loadEstimate, 1024, 131072);
 const keepAlive = bounded('BOETHOS_QWEN4_IDLE_MIN', 5, 1, 30) + 'm';
 
 async function freeMiB() {
@@ -61,7 +66,7 @@ export function createSpecialist({ freeMemory = freeMiB, request = fetch } = {})
   async function status() {
     if (!cfg.enabled) return {state:'disabled', model:cfg.model};
     const free = await freeMemory().catch(() => null);
-    const base = {model:cfg.model, freeMiB:free, reserveMiB:reserve, layers, loadMiB:estimate, busy:!!active};
+    const base = {model:cfg.model, freeMiB:free, reserveMiB:reserve, layers, loadMiB:estimate, cpuMoe, busy:!!active};
     try {
       const [resident, installed] = await Promise.all([get('/api/ps'), get('/api/tags')]);
       const state = !installed ? 'missing' : resident ? 'loaded' : 'sleep';
@@ -82,7 +87,7 @@ export function createSpecialist({ freeMemory = freeMiB, request = fetch } = {})
       const resident = state.state === 'loaded' && state.context === 32768;
       if (state.freeMiB == null) throw new Error('无法读取 GPU 显存，暂停重载请求');
       if (state.freeMiB < reserve + (resident ? 0 : estimate)) {
-        throw new Error(`显存不足：余 ${state.freeMiB} MiB，需 ${reserve + (resident ? 0 : estimate)} MiB（含预留）；等待 v3 休眠或释放显存后重试`);
+        throw new Error(`显存不足：余 ${state.freeMiB} MiB，需 ${reserve + (resident ? 0 : estimate)} MiB（含预留）；等待 v3 休眠或释放显存后重试` + (cpuMoe ? '；低显存模式已把专家权重放内存，可设 BOETHOS_GPU_RESERVE_MB 降低预留或 BOETHOS_QWEN4_GPU_LAYERS 减少显存层数' : ''));
       }
       async function chat(messages, {schema, maxTokens = 4096, send, think = false} = {}) {
         signal.throwIfAborted();
