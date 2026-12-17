@@ -1346,6 +1346,7 @@ label.pop-row{cursor:pointer}
           <span class="job-spark" id="jobsSpark" aria-hidden="true">·</span>JOBS<span class="tool-count" id="jobsCount" hidden></span>
         </button>
         <button class="tool-btn jobs-btn" id="btnTrace" type="button" aria-haspopup="dialog" aria-expanded="false" title="调用轨迹"><span class="led" aria-hidden="true"></span>TRACE</button>
+        <button class="tool-btn jobs-btn" id="btnDoctor" type="button" aria-haspopup="dialog" aria-label="环境诊断" title="环境诊断"><span class="led" id="doctorLed" aria-hidden="true" style="background:var(--ink-3)"></span>诊断</button>
         <button class="icon-btn" id="btnSettings" type="button" aria-label="打开设置" title="设置" aria-expanded="false">
           <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.7v1.5M8 12.8v1.5M1.7 8h1.5M12.8 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
         </button>
@@ -4167,6 +4168,177 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+/* ================= 环境诊断 / 首次启动 ================= */
+const DOCTOR_SEEN_KEY = "boethos.doctor.v1.seen";
+let doctorDialog = null;
+let doctorReport = null;
+let doctorBusy = false;
+const doctorT = (zh, en) => (uiLang() === "en" ? en : zh);
+
+function setDoctorLed(report) {
+  const led = $("#doctorLed");
+  if (!led) return;
+  if (!report) { led.style.background = "var(--ink-3)"; led.style.boxShadow = "none"; return; }
+  led.style.background = report.ready ? "#00FFA2" : "var(--danger)";
+  led.style.boxShadow = report.ready ? "0 0 6px rgba(0,255,162,.6)" : "0 0 6px rgba(255,90,77,.6)";
+  const btn = $("#btnDoctor");
+  if (btn) {
+    const base = doctorT("环境诊断", "Environment check");
+    btn.title = report.ready ? base : base + " · " + report.summary.criticalFailed + doctorT(" 项阻塞", " blocked");
+  }
+}
+
+function ensureDoctorDialog() {
+  if (doctorDialog && document.body.contains(doctorDialog)) return doctorDialog;
+  const dlg = document.createElement("dialog");
+  dlg.id = "doctorDialog";
+  dlg.style.cssText = "background:var(--paper);color:var(--ink);border:1px solid var(--line-2);border-radius:0;width:min(760px,92vw);max-height:84vh;padding:0;font:inherit;box-shadow:0 24px 80px rgba(0,0,0,.35)";
+  dlg.innerHTML =
+    '<div style="display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)">' +
+      '<span class="led" aria-hidden="true" style="width:6px;height:6px;border-radius:50%;background:var(--ink-3)"></span>' +
+      '<strong id="doctorTitle" style="font-family:var(--serif);font-size:15px"></strong>' +
+      '<span id="doctorSummary" style="margin-left:auto;font-size:12px;color:var(--ink-3)"></span>' +
+      '<button class="icon-btn" type="button" id="doctorClose" title="' + esc(doctorT("关闭", "Close")) + '" aria-label="' + esc(doctorT("关闭", "Close")) + '">×</button>' +
+    '</div>' +
+    '<div id="doctorBody" style="padding:4px 18px 14px;overflow:auto;max-height:calc(84vh - 150px)"></div>' +
+    '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 18px;border-top:1px solid var(--line)">' +
+      '<button class="tool-btn" type="button" id="doctorRefresh"></button>' +
+      '<button class="tool-btn" type="button" id="doctorHash"></button>' +
+      '<span id="doctorHint" style="margin-left:auto;font-size:11.5px;color:var(--ink-3)"></span>' +
+    '</div>';
+  document.body.appendChild(dlg);
+  doctorDialog = dlg;
+  dlg.addEventListener("close", () => {
+    if (doctorReport && doctorReport.ready) { try { localStorage.setItem(DOCTOR_SEEN_KEY, "1"); } catch (e) { } }
+  });
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  $("#doctorClose", dlg).addEventListener("click", () => dlg.close());
+  $("#doctorRefresh", dlg).addEventListener("click", () => loadDoctorIntoDialog(false));
+  $("#doctorHash", dlg).addEventListener("click", () => loadDoctorIntoDialog(true));
+  return dlg;
+}
+
+function doctorStatusGlyph(ok, severity) {
+  if (ok) return "✓";
+  return severity === "warn" ? "!" : "×";
+}
+function doctorStatusColor(ok, severity) {
+  if (ok) return "var(--ok)";
+  return severity === "warn" ? "var(--warn)" : "var(--danger)";
+}
+function doctorFixButtons(fixes) {
+  if (!fixes || !fixes.length) return "";
+  return fixes.map((f) => {
+    const cmd = String(f == null ? "" : f);
+    return '<div style="display:flex;gap:8px;align-items:flex-start;margin-top:5px">' +
+      '<code style="flex:1;min-width:0;overflow-wrap:anywhere;font-size:11.5px;padding:4px 7px;background:var(--paper-2);border:1px solid var(--line);white-space:pre-wrap">' + esc(cmd) + '</code>' +
+      '<button class="tool-btn" type="button" data-doctor-copy="' + esc(cmd) + '" style="flex:none;padding:2px 8px;font-size:11px">' + esc(doctorT("复制", "Copy")) + '</button>' +
+      '</div>';
+  }).join("");
+}
+function renderDoctorReport(report) {
+  const dlg = ensureDoctorDialog();
+  $("#doctorTitle", dlg).textContent = doctorT("环境诊断", "Environment check");
+  const sum = $("#doctorSummary", dlg);
+  sum.textContent = (report.ready ? doctorT("核心项就绪", "Core checks ready") : report.summary.criticalFailed + doctorT(" 项阻塞", " blocked")) +
+    (report.summary.warnings ? " · " + report.summary.warnings + doctorT(" 项警告", " warnings") : "");
+  sum.style.color = report.ready ? "var(--ok)" : "var(--danger)";
+  $("#doctorRefresh", dlg).textContent = doctorT("重新检查", "Re-check");
+  $("#doctorHash", dlg).textContent = doctorT("校验哈希（较慢）", "Verify hashes (slow)");
+  $("#doctorHash", dlg).disabled = doctorBusy;
+  $("#doctorRefresh", dlg).disabled = doctorBusy;
+  $("#doctorHint", dlg).textContent = report.ready
+    ? doctorT("环境就绪，可以开始使用。", "Environment ready.")
+    : doctorT("先运行 boethos-setup.cmd，或复制上面的命令修复缺失项。", "Run boethos-setup.cmd, or fix the missing items above.");
+  const body = $("#doctorBody", dlg);
+  let html = "";
+  for (const group of report.groups || []) {
+    html += '<div style="margin-top:12px;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)">' + esc(group.title) + '</div>';
+    for (const c of group.checks || []) {
+      const fixes = Array.isArray(c.fix) ? c.fix : (c.fix ? [c.fix] : []);
+      html += '<div style="display:flex;gap:9px;padding:9px 0;border-bottom:1px solid var(--line)">' +
+        '<span style="flex:none;width:16px;text-align:center;font-weight:700;color:' + doctorStatusColor(c.ok, c.severity) + '">' + doctorStatusGlyph(c.ok, c.severity) + '</span>' +
+        '<div style="flex:1;min-width:0">' +
+          '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:baseline"><span style="font-size:13px;font-weight:600">' + esc(c.label) + '</span>' +
+            '<span style="font-size:12px;color:var(--ink-3);overflow-wrap:anywhere">' + esc(c.detail || "") + '</span></div>' +
+          (c.path ? '<div style="font-size:11px;color:var(--ink-3);overflow-wrap:anywhere;margin-top:2px">' + esc(c.path) + '</div>' : '') +
+          (!c.ok ? doctorFixButtons(fixes) : '') +
+        '</div>' +
+      '</div>';
+    }
+  }
+  if (!html) html = '<p style="color:var(--ink-3);font-size:13px">' + doctorT("没有检查项。", "No checks.") + '</p>';
+  body.innerHTML = html;
+  body.querySelectorAll("[data-doctor-copy]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      copyText(btn.getAttribute("data-doctor-copy") || "");
+      const old = btn.textContent; btn.textContent = doctorT("已复制", "Copied");
+      window.setTimeout(() => { btn.textContent = old; }, 1200);
+    });
+  });
+}
+function renderDoctorMessage(text) {
+  const dlg = ensureDoctorDialog();
+  $("#doctorTitle", dlg).textContent = doctorT("环境诊断", "Environment check");
+  $("#doctorSummary", dlg).textContent = "";
+  $("#doctorBody", dlg).innerHTML = '<p style="color:var(--ink-3);font-size:13px;padding:18px 0">' + esc(text) + '</p>';
+  $("#doctorRefresh", dlg).textContent = doctorT("重新检查", "Re-check");
+  $("#doctorHash", dlg).textContent = doctorT("校验哈希（较慢）", "Verify hashes (slow)");
+  $("#doctorRefresh", dlg).disabled = doctorBusy;
+  $("#doctorHash", dlg).disabled = doctorBusy;
+  $("#doctorHint", dlg).textContent = "";
+}
+async function fetchDoctorReport(verify) {
+  const q = new URLSearchParams();
+  q.set("lang", uiLang() === "en" ? "en" : "zh");
+  if (verify) q.set("verify", "1");
+  const r = await fetch("/api/doctor?" + q.toString(), { cache: "no-store" });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+async function loadDoctorIntoDialog(verify) {
+  if (doctorBusy) return;
+  doctorBusy = true;
+  const dlg = ensureDoctorDialog();
+  if (!dlg.open) dlg.showModal();
+  renderDoctorMessage(verify ? doctorT("正在校验文件哈希，可能需要一两分钟…", "Verifying file hashes; this can take a minute or two…") : doctorT("正在检查环境…", "Checking environment…"));
+  try {
+    const report = await fetchDoctorReport(verify);
+    doctorReport = report;
+    setDoctorLed(report);
+    renderDoctorReport(report);
+  } catch (e) {
+    renderDoctorMessage(doctorT("检查失败：", "Check failed: ") + String(e && e.message || e));
+  } finally {
+    doctorBusy = false;
+    const d = ensureDoctorDialog();
+    const rb = $("#doctorRefresh", d); if (rb) rb.disabled = false;
+    const hb = $("#doctorHash", d); if (hb) hb.disabled = false;
+  }
+}
+async function bootDoctor() {
+  const force = new URLSearchParams(location.search).has("doctor");
+  try {
+    const report = await fetchDoctorReport(false);
+    doctorReport = report;
+    setDoctorLed(report);
+    let seen = false;
+    try { seen = localStorage.getItem(DOCTOR_SEEN_KEY) === "1"; } catch (e) { }
+    if (force || !report.ready || !seen) {
+      const dlg = ensureDoctorDialog();
+      if (!dlg.open) dlg.showModal();
+      renderDoctorReport(report);
+    }
+  } catch (e) {
+    setDoctorLed(null);
+    if (force) { ensureDoctorDialog().showModal(); renderDoctorMessage(doctorT("无法读取诊断接口：", "Cannot read diagnostics: ") + String(e && e.message || e)); }
+  }
+}
+{
+  const btn = $("#btnDoctor");
+  if (btn) btn.addEventListener("click", () => loadDoctorIntoDialog(false));
+}
+
 /* ================= 启动 ================= */
 (function boot() {
   applySettings();
@@ -4243,6 +4415,7 @@ document.addEventListener("keydown", (e) => {
     btnSide.setAttribute("aria-expanded", "true");
   }
   scrim.hidden = true;
+  bootDoctor();
 })();
 </script>
 <script>

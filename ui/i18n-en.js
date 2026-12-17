@@ -26,6 +26,8 @@ window.BOETHOS_I18N_EN = {
   "技能": "Skills",
   "插件": "Plugins",
   "后台": "Background",
+  "诊断": "Check",
+  "环境诊断": "Environment check",
   "↵ 发送": "↵ Send",
   "发送": "Send",
 

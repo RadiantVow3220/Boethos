@@ -14,6 +14,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { runAgent } from './agent-core.mjs';
 import { route, registry } from './model-router.mjs';
 import { runAuxiliary, specialist, consult } from './agent-auxiliary.mjs';
+import { collectDoctor } from './doctor.mjs';
 import { finishPrimary, mayConsult, readPrimary } from './model-help.mjs';
 import { packSummary } from './tool-registry.mjs';
 import { searchWeb, isSearchable } from './web-search.mjs';
@@ -820,6 +821,16 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/brains' && req.method === 'GET') {
     return specialist.status().then(deep => json(res, 200, {ok:true, routing:ROUTING, deep,
       roles:Object.fromEntries(Object.entries(registry).map(([role, item]) => [role, item.model]))}));
+  }
+  if (url.pathname === '/api/doctor' && req.method === 'GET') {
+    const lang = url.searchParams.get('lang') === 'en' ? 'en' : 'zh';
+    const verify = url.searchParams.get('verify') === '1';
+    return (async () => {
+      let deep = null;
+      try { deep = await specialist.status(); } catch (e) { deep = { backend: 'unknown', state: 'offline', error: String(e && e.message || e).slice(0, 200) }; }
+      const report = await collectDoctor({ deep, verifyHashes: verify, lang });
+      json(res, 200, report);
+    })().catch((e) => json(res, 500, { ok: false, error: String(e && e.message || e).slice(0, 300) }));
   }
   if (url.pathname === '/api/toolpacks' && req.method === 'GET') {
     return json(res, 200, { ok: true, packs: packSummary(), projectRoot: process.env.BOETHOS_PROJECT_ROOT || null, mcp: process.env.BOETHOS_MCP !== '0', codingMaxSteps: Number(process.env.BOETHOS_CODING_MAX_STEPS) || 24 });
