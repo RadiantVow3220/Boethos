@@ -3,7 +3,7 @@
 // 执行前由 agent-core 的 Permission Gate（allowed()/planOnly/judge）把关，写/执行工具自己再要求 confirm。
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, WORKSPACE } from './boethos-config.mjs';
+import { ROOT, WORKSPACE, getWorkspace } from './boethos-config.mjs';
 import { codingDefs, createCodingPack } from './coding-tools.mjs';
 
 export const PACK_INFO = {
@@ -44,7 +44,20 @@ export function resolveProjectRoot({ goal = '', options = {}, fallback = ROOT } 
     try { if (fs.existsSync(p) && fs.statSync(p).isDirectory()) return p; } catch { }
   }
   if (process.env.BOETHOS_PROJECT_ROOT) return process.env.BOETHOS_PROJECT_ROOT;
-  return fallback;
+  // 默认项目根：仓库根在默认工作区 D:\AI 内，继续沿用 boethos 仓库；
+  // 用户把工作区切到别处时，项目根默认就是该工作区（否则 coding pack 会因“项目必须在工作区内”不可用）。
+  const ws = path.resolve(getWorkspace());
+  const insideWs = (p) => {
+    try {
+      const a = path.resolve(p).toLowerCase();
+      const b = ws.toLowerCase();
+      return a === b || a.startsWith(b + path.sep);
+    } catch { return false; }
+  };
+  if (fallback && insideWs(fallback)) return fallback;
+  const repo = path.resolve(ROOT);
+  if (insideWs(repo)) return repo;
+  return ws;
 }
 
 const CHECK_RE = /^(?:run_lint|run_typecheck|run_build_managed|run_tests_managed|validate_syntax|run_tests|run_build)$/;

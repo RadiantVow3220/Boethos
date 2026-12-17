@@ -25,12 +25,11 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { getApp, setApp, getRecipe, setRecipe, logEvent, setMemory } from './agent-db.mjs';
-import { WORKSPACE, VL_URL } from './boethos-config.mjs';
+import { getWorkspace, VL_URL } from './boethos-config.mjs';
 import { searchWeb, fetchPage } from './web-search.mjs';
 import { getMachineInfo } from './machine-info.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const AI_ROOT = WORKSPACE;
 const POWERSHELL = process.env.BOETHOS_POWERSHELL || 'powershell';
 const PS_TOOL = path.join(ROOT, 'boethos-ps.ps1');
 const OPEN_TARGET_PS = path.join(ROOT, 'boethos-open-target.ps1');
@@ -75,28 +74,28 @@ export const TOOL_DEFS = [
   },
   {
     name: 'read_file',
-    desc: '读取 UTF-8 文本文件（只允许 D:\\AI 下，≤256KB）',
-    arg: '文件路径（绝对路径，或相对 D:\\AI 的路径）',
+    desc: '读取 UTF-8 文本文件（只允许当前工作区内，≤256KB）',
+    arg: '文件路径（绝对路径，或相对当前工作区的路径）',
     perm: 'read',
     risky: false,
   },
   {
     name: 'write_file',
-    desc: '覆盖写 UTF-8 文件（只允许 D:\\AI 下，≤256KB）',
+    desc: '覆盖写 UTF-8 文件（只允许当前工作区内，≤256KB）',
     arg: '第一行=目标路径，其余=内容；或 {"path":"...","content":"..."}',
     perm: 'write',
     risky: true,
   },
   {
     name: 'move_file',
-    desc: '移动文件/目录（自动建父目录，拒绝覆盖已存在目标；只允许 D:\\AI）',
+    desc: '移动文件/目录（自动建父目录，拒绝覆盖已存在目标；只允许当前工作区）',
     arg: '源路径 -> 目标路径，或 {"from":"...","to":"..."}',
     perm: 'write',
     risky: true,
   },
   {
     name: 'copy_file',
-    desc: '复制文件/目录（自动建父目录，拒绝覆盖；只允许 D:\\AI）',
+    desc: '复制文件/目录（自动建父目录，拒绝覆盖；只允许当前工作区）',
     arg: '源路径 -> 目标路径，或 {"from":"...","to":"..."}',
     perm: 'write',
     risky: true,
@@ -139,7 +138,7 @@ export const TOOL_DEFS = [
   {
     name: 'open_folder',
     desc: '用资源管理器打开文件夹或已知位置（路径、回收站/此电脑/下载/文档 等；不打开 .secrets）',
-    arg: '文件夹路径或位置名，例如 D:\\AI\\boethos / 回收站',
+    arg: '文件夹路径或位置名，例如工作区内的文件夹 / 回收站',
     perm: 'input',
     risky: false,
   },
@@ -208,7 +207,7 @@ export const TOOL_DEFS = [
   {
     name: 'office_read',
     desc: '读取 docx/xlsx/pptx 的文本内容',
-    arg: 'D:\\AI 下的 .docx/.xlsx/.pptx 路径',
+    arg: '工作区内的 .docx/.xlsx/.pptx 路径',
     perm: 'read',
     risky: false,
   },
@@ -503,13 +502,13 @@ function lowIlHint(text) {
 
 function isInsideAi(abs) {
   const low = String(abs || '').toLowerCase();
-  const root = String(AI_ROOT).toLowerCase();
+  const root = String(getWorkspace()).toLowerCase();
   return low === root || low.startsWith(root + '\\');
 }
 
 function isSecretsPath(abs) {
   const low = String(abs || '').toLowerCase();
-  const root = String(AI_ROOT).toLowerCase();
+  const root = String(getWorkspace()).toLowerCase();
   return low === root + '\\.secrets' || low.startsWith(root + '\\.secrets\\');
 }
 
@@ -520,10 +519,11 @@ function resolveAiPath(input, opts = {}) {
   if (raw.includes('\u0000')) throw new Error('路径包含 NUL 字符');
   if (/^[a-zA-Z]:[^\\/]/.test(raw)) throw new Error('不支持盘符相对路径：' + raw);
 
-  let abs = path.win32.isAbsolute(raw) ? raw : path.win32.join(AI_ROOT, raw);
+  const ws = getWorkspace();
+  let abs = path.win32.isAbsolute(raw) ? raw : path.win32.join(ws, raw);
   abs = path.win32.normalize(abs);
-  if (!isInsideAi(abs)) throw new Error('路径必须在 D:\\AI 下：' + abs);
-  if (isSecretsPath(abs)) throw new Error('禁止访问 D:\\AI\\.secrets');
+  if (!isInsideAi(abs)) throw new Error('路径必须在工作区（' + ws + '）内：' + abs);
+  if (isSecretsPath(abs)) throw new Error('禁止访问工作区 .secrets 目录');
 
   // 已存在就解析真身；写新文件则解析父目录，挡住 junction/符号链接逃逸。
   let real = realpath(abs);
@@ -533,8 +533,8 @@ function resolveAiPath(input, opts = {}) {
     if (realParent) real = path.win32.join(realParent, path.win32.basename(abs));
   }
   if (real) {
-    if (!isInsideAi(real)) throw new Error('路径解析后超出 D:\\AI（符号链接）：' + real);
-    if (isSecretsPath(real)) throw new Error('禁止访问 D:\\AI\\.secrets');
+    if (!isInsideAi(real)) throw new Error('路径解析后超出工作区（符号链接）：' + real);
+    if (isSecretsPath(real)) throw new Error('禁止访问工作区 .secrets 目录');
     return real;
   }
   // 文件不存在时返回 normalize 后的路径，由调用方给出更友好的 ENOENT 提示。
@@ -542,7 +542,8 @@ function resolveAiPath(input, opts = {}) {
 }
 
 function resolveCwd(candidate) {
-  const list = [candidate, AI_ROOT, ROOT, process.cwd()];
+  const ws = getWorkspace();
+  const list = [candidate, ws, ROOT, process.cwd()];
   for (const c of list) {
     if (!c) continue;
     try {
@@ -552,7 +553,7 @@ function resolveCwd(candidate) {
       /* try next */
     }
   }
-  return process.cwd();
+  return path.win32.normalize(ws);
 }
 
 function permissionAllowed(permission, perm) {
@@ -919,7 +920,7 @@ async function toolWriteFile(arg, snapshots) {
     fs.mkdirSync(dir, { recursive: true });
     const realDir = realpath(dir);
     if (!realDir || !isInsideAi(realDir) || isSecretsPath(realDir)) {
-      throw new Error('目标目录解析后不在 D:\\AI 白名单内');
+      throw new Error('目标目录解析后不在工作区内');
     }
     if (snapshots && existed) {
       const previous = snapshots.get(p.toLowerCase());
@@ -1929,7 +1930,7 @@ async function toolOpenFolder(arg) {
   try {
     const s = raw.trim().replace(/^["']|["']$/g, '');
     if (!s) throw new Error('需要文件夹路径');
-    let p = path.win32.isAbsolute(s) ? s : path.win32.join(AI_ROOT, s);
+    let p = path.win32.isAbsolute(s) ? s : path.win32.join(getWorkspace(), s);
     p = fs.realpathSync(p);
     if (!fs.statSync(p).isDirectory()) throw new Error('不是文件夹：' + p);
     if (p.split(path.sep).some((seg) => /^\.secrets$/i.test(seg))) throw new Error('禁止打开 .secrets 目录');
@@ -1960,7 +1961,7 @@ async function toolRunCommand(arg, ctx = {}) {
   const command = String(a.command == null ? '' : a.command).trim();
   if (!command) return failText('需要 command，例如 {"shell":"powershell","command":"Get-ChildItem"}');
   const timeout = Math.max(1000, Math.min(300000, Number(a.timeoutMs) || 60000));
-  let cwd = AI_ROOT;
+  let cwd = getWorkspace();
   if (a.cwd) {
     try {
       cwd = resolveAiPath(String(a.cwd));

@@ -7,6 +7,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $result = @{ ok = $false; command = $Command }
+$workspace = if ($env:BOETHOS_WORKSPACE) { $env:BOETHOS_WORKSPACE } else { 'D:\AI' }
+$workspaceNorm = ([IO.Path]::GetFullPath($workspace)).TrimEnd('\')
+$workspaceRe = [regex]::Escape($workspaceNorm)
 
 try {
   if ([string]::IsNullOrWhiteSpace($Command)) { throw 'empty command' }
@@ -21,10 +24,10 @@ try {
 
   if ($Command -match '(?i)(copy-item|move-item|rename-item|new-item|get-childitem|get-content)') {
     $paths = [regex]::Matches($Command, '(?i)[a-z]:[\\/][^\s''"]+') | ForEach-Object { $_.Value }
-    if ($paths.Count -eq 0) { throw 'file operations need an absolute path under D:\AI' }
+    if ($paths.Count -eq 0) { throw 'file operations need an absolute path under the workspace' }
     foreach ($pp in $paths) {
       $norm = $pp -replace '/', '\'
-      if ($norm -notmatch '(?i)^D:\\AI(\\|$)') { throw "path outside D:\AI: $pp" }
+      if ($norm -notmatch ('(?i)^' + $workspaceRe + '(\\|$)')) { throw "path outside workspace: $pp" }
     }
   }
 

@@ -1,0 +1,83 @@
+// 工作区选择测试：校验规则、实时切换、文件工具边界。
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'boethos-workspace-test-'));
+const initial = path.join(tmp, 'default-ws');
+fs.mkdirSync(initial, { recursive: true });
+const oldWorkspace = process.env.BOETHOS_WORKSPACE;
+const oldState = process.env.BOETHOS_WORKSPACE_STATE;
+const oldProjectRoot = process.env.BOETHOS_PROJECT_ROOT;
+delete process.env.BOETHOS_PROJECT_ROOT;
+process.env.BOETHOS_WORKSPACE = initial;
+process.env.BOETHOS_WORKSPACE_STATE = path.join(tmp, 'workspace-state.json');
+// 必须在设置环境变量之后导入配置（模块加载时决定工作区）。
+const cfg = await import('../boethos-config.mjs');
+const tools = await import('../agent-tools.mjs');
+
+test('validateWorkspace 拒绝磁盘根 / .secrets / 文件，接受普通文件夹', { skip: process.platform !== 'win32' }, () => {
+  assert.equal(cfg.validateWorkspace(initial), fs.realpathSync.native(initial));
+  assert.throws(() => cfg.validateWorkspace(path.parse(initial).root), /磁盘根/);
+  const secrets = path.join(tmp, 'x', '.secrets');
+  fs.mkdirSync(secrets, { recursive: true });
+  assert.throws(() => cfg.validateWorkspace(secrets), /\.secrets/);
+  const file = path.join(tmp, 'file.txt');
+  fs.writeFileSync(file, 'x');
+  assert.throws(() => cfg.validateWorkspace(file), /不是文件夹/);
+  assert.throws(() => cfg.validateWorkspace(path.join(tmp, 'missing')), /不存在/);
+});
+
+test('切换工作区立即生效：文件工具跟随新工作区，旧工作区被拒绝', { skip: process.platform !== 'win32' }, async () => {
+  try {
+    const wsA = path.join(tmp, 'ws-a');
+    fs.mkdirSync(wsA, { recursive: true });
+    fs.writeFileSync(path.join(wsA, 'hello.txt'), 'hello from A');
+    fs.writeFileSync(path.join(initial, 'outside.txt'), 'outside');
+    assert.equal(cfg.setWorkspace(wsA, { persist: false }), fs.realpathSync.native(wsA));
+    assert.equal(cfg.getWorkspace(), fs.realpathSync.native(wsA));
+
+    const inside = await tools.runTool('read_file', path.join(wsA, 'hello.txt'), { permission: 'read' });
+    assert.equal(inside.ok, true, inside.text);
+    assert.match(inside.text, /hello from A/);
+
+    const outside = await tools.runTool('read_file', path.join(initial, 'outside.txt'), { permission: 'read' });
+    assert.equal(outside.ok, false);
+    assert.match(outside.text, /工作区/);
+  } finally {
+    cfg.setWorkspace(initial, { persist: false });
+    assert.equal(cfg.getWorkspace(), fs.realpathSync.native(initial));
+  }
+});
+
+test('切换工作区后默认项目根跟随工作区', { skip: process.platform !== 'win32' }, async () => {
+  try {
+    const wsA = path.join(tmp, 'ws-project');
+    fs.mkdirSync(wsA, { recursive: true });
+    cfg.setWorkspace(wsA, { persist: false });
+    const { resolveProjectRoot } = await import('../tool-registry.mjs');
+    assert.equal(resolveProjectRoot({ goal: '', options: {} }), fs.realpathSync.native(wsA));
+  } finally {
+    cfg.setWorkspace(initial, { persist: false });
+  }
+});
+
+test('setWorkspace 按需持久化到状态文件', { skip: process.platform !== 'win32' }, () => {
+  const wsB = path.join(tmp, 'ws-b');
+  fs.mkdirSync(wsB, { recursive: true });
+  cfg.setWorkspace(wsB, { persist: true });
+  const state = JSON.parse(fs.readFileSync(process.env.BOETHOS_WORKSPACE_STATE, 'utf8'));
+  assert.equal(state.workspace, fs.realpathSync.native(wsB));
+  cfg.setWorkspace(initial, { persist: false });
+});
+
+after(() => {
+  try { cfg.setWorkspace(initial, { persist: false }); } catch { }
+  process.env.BOETHOS_WORKSPACE = oldWorkspace || '';
+  if (!oldWorkspace) delete process.env.BOETHOS_WORKSPACE;
+  if (oldState) process.env.BOETHOS_WORKSPACE_STATE = oldState; else delete process.env.BOETHOS_WORKSPACE_STATE;
+  if (oldProjectRoot) process.env.BOETHOS_PROJECT_ROOT = oldProjectRoot; else delete process.env.BOETHOS_PROJECT_ROOT;
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
