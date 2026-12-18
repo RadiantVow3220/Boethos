@@ -1364,6 +1364,7 @@ label.pop-row{cursor:pointer}
       </div>
       <div class="composer" id="composer">
         <div class="attachments" id="attachments" aria-live="polite"></div>
+        <p class="field-note" id="attachmentNote" role="status" hidden></p>
         <label class="sr-only" for="input">消息输入</label>
         <textarea id="input" rows="1" placeholder="输入消息" spellcheck="false"></textarea>
         <div class="composer-bar">
@@ -1392,6 +1393,7 @@ label.pop-row{cursor:pointer}
           </label>
           <label class="mini-pick" title="思考强度">
             <select id="thinkSelect" aria-label="思考强度">
+              <option value="auto">自动思考</option>
               <option value="off">思考关</option>
               <option value="low">思考低</option>
               <option value="medium">思考中</option>
@@ -1531,7 +1533,7 @@ label.pop-row{cursor:pointer}
       <div class="field">
         <label class="field-label" for="optEndpoint">API 端点</label>
         <input class="text-input" id="optEndpoint" type="text" placeholder="/api/chat（由 boethos 服务提供）或完整 URL" autocomplete="off" spellcheck="false">
-        <p class="field-note">留空使用内置演示数据。填写后优先请求该地址（POST，JSON）。</p>
+        <p class="field-note">留空使用当前服务的 /api/chat。填写后优先请求该地址（POST，JSON）。</p>
       </div>
 
       <div class="field">
@@ -1639,11 +1641,11 @@ const MODELS = {
 };
 const DEFAULT_SETTINGS = {
   theme: "light", size: "m", accent: "huang", stream: true, endpoint: "", model: "boethos-local", routingVersion: 1,
-  permission: "standard", thinking: "off", compress: false, motion: true, research: false, work: false, workAccent: "huang", autoComputerUse: false, uiLang: "zh-CN", skills: [], plugins: []
+  permission: "standard", thinking: "auto", compress: false, motion: true, research: false, work: false, workAccent: "huang", autoComputerUse: false, uiLang: "zh-CN", skills: [], plugins: []
 };
 const PERMISSIONS = ["read", "standard", "full", "auto"];
-const THINKING = ["off", "low", "medium", "high"];
-const THINKING_LABEL = { off: "关", low: "低", medium: "中", high: "高" };
+const THINKING = ["auto", "off", "low", "medium", "high"];
+const THINKING_LABEL = { auto: "自动", off: "关", low: "低", medium: "中", high: "高" };
 const ACCENTS = ["huang", "qing", "chi", "lan", "lan2"];
 const PERM_COLORS = { read: "#00FFA2", standard: "#4B93FF", full: "#FFFA00", auto: "#FF00F0" };
 const LEGACY_ACCENT = { gudi: "huang", wuling: "qing", chongran: "chi", jinlan: "lan", jishi: "lan2" };
@@ -2397,6 +2399,10 @@ function mergePlanTrace(list, ev) {
 }
 
 function addMetaTag(msg, comment) {
+  if (comment.startsWith("expired=")) {
+    if (confirmCurrent?.id === comment.slice(8)) closeConfirmPanel();
+    return;
+  }
   if (comment.indexOf("confirm=") === 0) {
     let c = null;
     try { c = JSON.parse(comment.slice(8)); } catch (e) { return; }
@@ -2407,6 +2413,11 @@ function addMetaTag(msg, comment) {
     let ev = null;
     try { ev = JSON.parse(comment.slice(6)); } catch (e) { return; }
     if (!ev || typeof ev !== "object" || Array.isArray(ev)) return;
+    if (ev.attachment?.truncated && !msg.tags?.some(t => t.k === 'attachment-limit')) {
+      msg.tags ||= [];
+      msg.tags.push({ k:'attachment-limit', text:wsT('附件内容已截断','Attachment truncated') });
+      renderMsgTags(msg);
+    }
     if (ev.brain) {
       msg.brain = ev.brain;
       msg.model = ev.name;
@@ -2440,7 +2451,7 @@ function addMetaTag(msg, comment) {
 function effectiveEndpoint(){
   const configured = (store.settings.endpoint || "").trim();
   if (configured) return configured;
-  if ((location.protocol === "http:" || location.protocol === "https:") && location.port === "8787") return "/api/chat";
+  if (location.protocol === "http:" || location.protocol === "https:") return "/api/chat";
   return "";
 }
 
@@ -2589,6 +2600,10 @@ function convItem(c) {
 }
 
 function setActive(id) {
+  if (id !== store.ui.activeId) {
+    pendingFiles = [];
+    renderAttachments();
+  }
   store.ui.activeId = id;
   persist();
   renderSidebar();
@@ -2876,11 +2891,18 @@ async function submitConfirm(allow) {
     });
     let data = null;
     try { data = await res.json(); } catch (e) { data = null; }
+    if (confirmCurrent !== item) return;
+    if (res.status === 409) {
+      closeConfirmPanel();
+      announce(wsT('确认已结束或超时', 'Confirmation expired'));
+      return;
+    }
     if (!res.ok) throw new Error((data && (data.error || data.message)) || ("HTTP " + res.status));
     setConfirmStatus(allow ? "已允许 · CONFIRMED" : "已拒绝 · REJECTED", false);
     announce(allow ? "已允许该操作" : "已拒绝该操作");
-    window.setTimeout(closeConfirmPanel, 420);
+    window.setTimeout(() => { if (confirmCurrent === item) closeConfirmPanel(); }, 420);
   } catch (err) {
+    if (confirmCurrent !== item) return;
     confirmSending = false;
     allowBtn.disabled = false;
     denyBtn.disabled = false;
@@ -3061,6 +3083,8 @@ function finishGen(stopped) {
     stopFlicker(g);
     stopThinkTimer();
     if (g.ctrl) { try { g.ctrl.abort(); } catch (e) { /* noop */ } }
+    confirmQueue.length = 0;
+    if (confirmCurrent) closeConfirmPanel();
     if (g.md) g.md.classList.remove("streaming");
   }
   setSending(false);
@@ -3069,7 +3093,7 @@ function finishGen(stopped) {
   announce(stopped ? "已停止生成" : "回复完成");
 }
 
-function startGeneration(conv, assistant, sourceText) {
+function startGeneration(conv, assistant, sourceText, uploads = []) {
   const md = streamNode(assistant.id);
   const g = { convId: conv.id, msgId: assistant.id, timer: null, ctrl: null, stopped: false, md: md };
   gen = g;
@@ -3082,7 +3106,7 @@ function startGeneration(conv, assistant, sourceText) {
 
   const endpoint = effectiveEndpoint();
   if (endpoint) {
-    streamRemote(endpoint, conv, assistant, g);
+    streamRemote(endpoint, conv, assistant, g, uploads);
   } else {
     const full = mockReply(sourceText, assistant.model, assistant.files);
     if (store.settings.stream === false) {
@@ -3125,26 +3149,57 @@ function findMessage(convId, msgId) {
   return null;
 }
 
-async function streamRemote(endpoint, conv, assistant, g) {
+function localChatEndpoint(endpoint) {
+  if (!endpoint || !['localhost','127.0.0.1','[::1]'].includes(location.hostname)) return false;
+  try {
+    const url = new URL(endpoint, location.href);
+    return url.origin === location.origin && url.pathname === '/api/chat';
+  } catch { return false; }
+}
+
+function encodeAttachment(file, signal) {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const reader = new FileReader();
+    const abort = () => reader.abort();
+    signal.addEventListener('abort', abort, {once:true});
+    reader.onloadend = () => signal.removeEventListener('abort', abort);
+    reader.onabort = () => reject(signal.reason);
+    reader.onerror = () => reject(new Error(wsT('无法读取附件：','Cannot read attachment: ') + file.name));
+    reader.onload = () => resolve({name:file.name, data:reader.result.split(',')[1]});
+    reader.readAsDataURL(file);
+  });
+}
+
+async function streamRemote(endpoint, conv, assistant, g, uploads = []) {
   const ctrl = new AbortController();
   g.ctrl = ctrl;
   const payload = {
     model: assistant.model,
-    stream: true,
+    stream: store.settings.stream !== false,
     messages: conv.messages
       .slice(0, conv.messages.indexOf(assistant))
-      .map(m => ({ role: m.role, content: m.content, brain: m.brain, files: m.files || [] })),
+      .map(m => ({ role: m.role, content: m.content, brain: m.brain })),
     options: chatOptions()
   };
 
   try {
+    // 本轮才读取原始文件；不序列化进会话、历史消息或自定义远程请求。
+    if (uploads.length) {
+      if (!localChatEndpoint(endpoint)) throw new Error(wsT('附件仅支持本地对话','Attachments require local chat'));
+      payload.attachments = await Promise.all(uploads.map(file => encodeAttachment(file, ctrl.signal)));
+    }
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      redirect: uploads.length ? 'error' : 'follow',
       signal: ctrl.signal
     });
-    if (!res.ok) throw new Error("HTTP " + res.status);
+    if (!res.ok) {
+      const detail = await res.json().catch(() => null);
+      throw new Error(detail?.error || "HTTP " + res.status);
+    }
 
     const ctype = (res.headers.get("content-type") || "").toLowerCase();
     let text = "";
@@ -3164,8 +3219,7 @@ async function streamRemote(endpoint, conv, assistant, g) {
           if (!line) continue;
           if (line.charAt(0) === ":") {
             const comment = line.slice(1).trim();
-            /* 确认请求即使停止生成也要显示（agent 还在等服务端确认） */
-            if (comment.indexOf("confirm=") === 0 || (!g.stopped && gen === g)) addMetaTag(assistant, comment);
+            if (!g.stopped && gen === g) addMetaTag(assistant, comment);
             continue;
           }
           if (line.indexOf("data:") !== 0) continue;
@@ -3180,6 +3234,10 @@ async function streamRemote(endpoint, conv, assistant, g) {
             piece = obj.delta || (d && d.content) || obj.content || "";
           } catch (e) {
             piece = data;
+          }
+          if (!payload.stream) {
+            text += piece;
+            continue;
           }
           if (thinkPiece) {
             assistant.reasoning = (assistant.reasoning || "") + thinkPiece;
@@ -3204,6 +3262,11 @@ async function streamRemote(endpoint, conv, assistant, g) {
         }
       }
       if (!text) throw new Error("响应为空");
+      if (!payload.stream && gen === g && !g.stopped) {
+        assistant.content = text;
+        stopTyping(g);
+        if (g.md) g.md.innerHTML = renderMarkdown(text);
+      }
     } else {
       const body = await res.json().catch(async () => ({ content: await res.text() }));
       text = body.content || body.reply || body.message ||
@@ -3218,7 +3281,7 @@ async function streamRemote(endpoint, conv, assistant, g) {
   } catch (err) {
     if (g.stopped || !gen || gen !== g) return;
     const msg = err && err.name === "AbortError" ? "请求已取消。" : "请求失败：" + (err && err.message ? err.message : "未知错误");
-    assistant.content = "> " + msg + "\n\n端点为 `" + endpoint + "`。检查服务是否在运行、地址与端口是否正确，或清空端点回到演示模式。";
+    assistant.content = "> " + msg + (uploads.length ? wsT('。请重新添加附件后发送。',' Please attach the files again.') : "\n\n端点为 `" + endpoint + "`。检查服务是否在运行、地址与端口是否正确。");
     if (!g.md) g.md = streamNode(g.msgId);
     stopTyping(g);
     if (g.md) {
@@ -3236,7 +3299,14 @@ function setComposerHeight() {
   inputEl.style.height = next + "px";
 }
 
+function attachmentNote(text) {
+  const note = $('#attachmentNote');
+  note.textContent = text;
+  note.hidden = !text;
+}
+
 function renderAttachments() {
+  attachmentNote(pendingFiles.length ? wsT('仅本轮本地分析，不执行工具。共提取最多 6000 字符；图片需要本地视觉模型。', 'Local analysis for this turn only. No tools. Up to 6,000 characters; images require local vision.') : '');
   attachmentsEl.innerHTML = "";
   if (!pendingFiles.length) { attachmentsEl.hidden = true; return; }
   attachmentsEl.hidden = false;
@@ -3276,9 +3346,13 @@ function ensureConversation() {
 
 function send() {
   if (gen) return;
-  const text = inputEl.value.trim();
-  const files = pendingFiles.map(f => f.name);
-  if (!text && !files.length) return;
+  const uploads = pendingFiles.slice();
+  const files = uploads.map(f => f.name);
+  const text = inputEl.value.trim() || (files.length ? wsT('请概括这些附件的主要内容。','Please summarize the attachments.') : '');
+  if (!text) return;
+  if (files.length && !localChatEndpoint(effectiveEndpoint())) {
+    return attachmentNote(wsT('附件仅支持本机 boethos 的 /api/chat，请检查端点。','Attachments require the local boethos /api/chat endpoint.'));
+  }
 
   const conv = ensureConversation();
   const userMsg = { id: uid(), role: "user", ts: Date.now(), content: text, files: files };
@@ -3313,7 +3387,7 @@ function send() {
   scrollToBottom();
 
   persist();
-  startGeneration(conv, assistant, text);
+  startGeneration(conv, assistant, text, uploads);
 }
 
 function stopGeneration() {
@@ -3333,6 +3407,12 @@ function regenerate(msgEl, msg) {
   let sourceText = "";
   for (let i = idx - 1; i >= 0; i--) {
     if (conv.messages[i].role === "user") { sourceText = conv.messages[i].content; break; }
+  }
+  if (conv.messages[idx - 1].files?.length) {
+    attachmentNote(wsT('原始附件未保存，请重新添加附件并发送。','Original files were not saved. Attach them again to resend.'));
+    if (!inputEl.value) { inputEl.value = sourceText; setComposerHeight(); }
+    inputEl.focus();
+    return;
   }
   if (!sourceText) return;
 
@@ -3792,6 +3872,7 @@ function jobRowHtml(job) {
   const events = job && Array.isArray(job.events) ? job.events.length : 0;
   const when = job ? fmtJobTime(job.updatedAt) : "";
   const canCancel = st === "running" || st === "queued";
+  const canRetry = job.queuedTask && st === 'blocked' && job.options?.workspace && job.error?.startsWith('工作区已改变');
   const output = job.error || job.result?.answer || job.result?.verdict?.reason || '';
   const route = job.result?.brain || job.events?.find(e => e.brain)?.brain || '';
   return '<div class="job-row" data-job-id="' + esc(id) + '">' +
@@ -3803,6 +3884,7 @@ function jobRowHtml(job) {
     (events ? "<span>" + events + " EVENTS</span>" : "") +
     (route ? '<span>' + esc(route.toUpperCase()) + '</span>' : '') + '</div>' +
     (output ? '<button class="job-cancel" type="button" data-job-act="result" data-job-id="' + esc(id) + '">查看结果</button>' : '') + '</div>' +
+    (canRetry ? '<button class="job-cancel" type="button" data-job-act="retry" data-job-id="' + esc(id) + '">' + wsT('重试','Retry') + '</button>' : '') +
     (canCancel ? '<button class="job-cancel" type="button" data-job-act="cancel" data-job-id="' + esc(id) + '">取消</button>' : "") +
     "</div>";
 }
@@ -3859,7 +3941,7 @@ async function loadJobs() {
     ]);
     const d = info?.deep;
     const state = {sleep:'休眠', loaded:'已加载', loading:'加载中', missing:'未安装', offline:'未连接', disabled:'已关闭'};
-    $('#brainState').textContent = 'Qwen4' + (d?.backend === 'basalt' ? ' · Basalt' : '') + ' · ' + (d?.busy ? '忙碌' : (state[d?.state] || '未知')) +
+    $('#brainState').textContent = 'Qwen4' + (d?.backend === 'basalt' ? ' · Basalt' : '') + ' · ' + (d?.waitingForMemory ? wsT('等待显存','Waiting for VRAM') : d?.busy ? '忙碌' : (state[d?.state] || '未知')) +
       (d?.freeMiB != null ? ' · GPU 可用 ' + (d.freeMiB / 1024).toFixed(1) + ' GiB' : '');
     const rows = [...(data.jobs || []), ...(queue.tasks || []).map(t => ({...t, queuedTask:true}))];
     jobsData = { jobs: rows.sort((a,b) => new Date(b.updatedAt) - new Date(a.updatedAt)) };
@@ -3899,7 +3981,7 @@ btnJobsEl.addEventListener("click", (e) => {
 $('#btnBackground').addEventListener('click', async e => {
   const btn = e.currentTarget;
   const goal = inputEl.value.trim();
-  if (effectiveEndpoint() !== '/api/chat') return announce('后台任务仅支持本地 Boethos 服务');
+  if (!localChatEndpoint(effectiveEndpoint())) return announce('后台任务仅支持本地 Boethos 服务');
   if (!goal || pendingFiles.length) return announce('请输入独立任务描述，文件请提供本机路径');
   btn.disabled = true;
   try {
@@ -3928,6 +4010,17 @@ jobsBodyEl.addEventListener("click", async (e) => {
     pre.textContent = job.error || job.result?.answer || job.result?.verdict?.reason;
     dialog.append(close,pre); document.body.append(dialog);
     dialog.onclose = () => dialog.remove(); dialog.showModal();
+    return;
+  }
+  if (btn.dataset.jobAct === 'retry') {
+    btn.disabled = true;
+    try {
+      await jobsRequest('/api/tasks/' + encodeURIComponent(id) + '/retry', {method:'POST'});
+      await loadJobs();
+    } catch (err) {
+      jobsError = err.message;
+      renderJobs();
+    }
     return;
   }
   btn.disabled = true;
@@ -4121,13 +4214,14 @@ btnSend.addEventListener("click", () => {
 
 $("#btnAttach").addEventListener("click", () => fileInput.click());
 fileInput.addEventListener("change", () => {
-  Array.prototype.forEach.call(fileInput.files || [], (f) => {
-    if (pendingFiles.length >= 8) return;
-    if (!pendingFiles.some(p => p.name === f.name && p.size === f.size)) {
-      pendingFiles.push({ name: f.name, size: f.size });
-    }
-  });
+  const added = Array.from(fileInput.files || []);
   fileInput.value = "";
+  if (!added.length) return;
+  const files = pendingFiles.concat(added);
+  if (files.length > 8 || files.some(f => f.size > 4 * 1024 * 1024) || files.reduce((n,f) => n + f.size, 0) > 8 * 1024 * 1024) {
+    return attachmentNote(wsT('本次选择未添加：最多 8 个附件，单个 4 MiB，合计 8 MiB。','Selection not added: up to 8 files, 4 MiB each, 8 MiB total.'));
+  }
+  pendingFiles = files;
   renderAttachments();
 });
 

@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.join(ROOT, 'boethos.db');
 const db = new DatabaseSync(DB_PATH);
+export function closeDatabase() { db.close(); }
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS apps (

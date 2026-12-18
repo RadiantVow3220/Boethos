@@ -24,6 +24,25 @@ test('显式档位、旧 model、全局关闭和回滚', () => {
   assert.equal(registry.brain.url.includes(':11711/'), true);
 });
 
+test('自动档按行精确指令优先于资料里的编程、追问关键词，保留手动选择', () => {
+  const history = [user('写代码'), assistant('函数 alpha', 'deep')];
+  for (const [input, answer] of [
+    ['合并去重\n代码\n代码\n上海', '代码\n上海'],
+    ['请统计非空行数：\r\n项目规划\r\n\r\n继续刚才的任务', '非空行数：2'],
+    ['请计算以下数字的总和\n1\n-0.1', '共 2 项，合计：0.9'],
+  ]) {
+    assert.equal(route([...history, user(input)], {brain:'auto'}).brain, 'swarm');
+    assert.equal(exactBatch(input), answer);
+    assert.equal(choose(input, {brain:'normal'}), 'normal');
+    assert.equal(choose(input, {brain:'deep'}), 'deep');
+    assert.equal(choose(input, {}, 'specialist'), 'deep');
+    assert.equal(route([user(input)], {}, '', false).brain, 'normal');
+  }
+  assert.equal(choose('写代码实现合并去重\n上海\n上海'), 'deep');
+  assert.equal(choose('求和\n1\n请写代码'), 'deep');
+  assert.equal(exactBatch('求和\n1\n请写代码'), null);
+});
+
 test('重载追问延续，日常插话不进入专业上下文', () => {
   const first = [user('写代码'), assistant('函数 alpha', 'deep')];
   const unrelated = [...first, user('现在几点？')];

@@ -61,7 +61,7 @@ test('Job 交付正文可跨实例读取，取消优先于迟到的完成事件'
   assert.equal((await jobs.getJob(cancelled.id)).status,'cancelled');
 });
 
-after(() => {
-  // Windows 在 SQLite 连接释放前可能仍锁住临时数据库。
-  try { fs.rmSync(dir,{recursive:true,force:true}); } catch (e) { if (!['EPERM','EBUSY'].includes(e.code)) throw e; }
+after(async () => {
+  (await import(local('agent-db.mjs'))).closeDatabase();
+  fs.rmSync(dir,{recursive:true,force:true,maxRetries:3});
 });

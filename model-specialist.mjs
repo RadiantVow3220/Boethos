@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { registry } from './model-router.mjs';
 import { BASALT_URL, BASALT_MODEL, QWEN4_BACKEND } from './boethos-config.mjs';
 
@@ -28,11 +29,27 @@ const basaltBase = BASALT_URL.replace(/\/(?:v1(?:\/chat\/completions)?)?$/, '');
 const basaltModel = BASALT_MODEL || 'qwen4';
 const backendPref = String(QWEN4_BACKEND || 'auto').toLowerCase();
 
-async function freeMiB() {
-  const { stdout } = await exec('nvidia-smi', ['--query-gpu=memory.free', '--format=csv,noheader,nounits', '-i', '0'], { timeout: 4000, windowsHide: true });
-  const n = Number(stdout.trim());
-  if (!Number.isFinite(n)) throw new Error('无法读取 GPU 0');
-  return n;
+function probeSignal(signal, ms) {
+  const timeout = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+async function gpuMemory(signal) {
+  const { stdout } = await exec('nvidia-smi', ['--query-gpu=memory.free,memory.total', '--format=csv,noheader,nounits', '-i', '0'], { signal, timeout: 4000, windowsHide: true });
+  const [freeMiB,totalMiB] = stdout.trim().split(',').map(s => Number.parseInt(s,10));
+  if (!Number.isFinite(freeMiB)) throw new Error('无法读取 GPU 0');
+  return {freeMiB,totalMiB};
+}
+
+// 兼容原有只返回空闲 MiB 数字的探测器，以及同时返回总量的采样器。
+async function probeMemory(freeMemory, signal) {
+  let sample;
+  try { sample = await freeMemory(signal); } catch { /* 按各后端的不可测策略处理。 */ }
+  signal?.throwIfAborted();
+  const free = typeof sample === 'number' ? sample : sample?.freeMiB;
+  const freeMiB = Number.isFinite(free) && free >= 0 ? free : null;
+  const totalMiB = Number.isFinite(sample?.totalMiB) && sample.totalMiB > 0 ? sample.totalMiB : null;
+  return {freeMiB, totalMiB};
 }
 
 function checkFrame(frame) {
@@ -95,19 +112,19 @@ export async function parseBasalt(body, send = () => {}) {
   return text;
 }
 
-function createOllamaSpecialist({ freeMemory = freeMiB, request = fetch } = {}) {
+function createOllamaSpecialist({ freeMemory = gpuMemory, request = fetch } = {}) {
   let active = null;
-  async function get(path) {
-    const r = await request(cfg.url + path, {signal:AbortSignal.timeout(3000), redirect:'error'});
+  async function get(path, signal) {
+    const r = await request(cfg.url + path, {signal:probeSignal(signal, 3000), redirect:'error'});
     if (!r.ok) throw new Error('Ollama HTTP ' + r.status);
     return (await r.json()).models?.find(m => m.name === cfg.model || m.model === cfg.model);
   }
-  async function status() {
+  async function status(signal) {
     if (!cfg.enabled) return {backend:'ollama', state:'disabled', model:cfg.model};
-    const free = await freeMemory().catch(() => null);
-    const base = {backend:'ollama', model:cfg.model, freeMiB:free, reserveMiB:reserve, layers, loadMiB:estimate, cpuMoe, busy:!!active};
+    const {freeMiB} = await probeMemory(freeMemory, signal);
+    const base = {backend:'ollama', model:cfg.model, freeMiB, reserveMiB:reserve, layers, loadMiB:estimate, cpuMoe, busy:!!active};
     try {
-      const [resident, installed] = await Promise.all([get('/api/ps'), get('/api/tags')]);
+      const [resident, installed] = await Promise.all([get('/api/ps', signal), get('/api/tags', signal)]);
       const state = !installed ? 'missing' : resident ? 'loaded' : 'sleep';
       return {...base, state, vramMiB: Math.round((resident?.size_vram || 0) / 1048576), context:resident?.context_length};
     } catch { return {...base, state:'offline'}; }
@@ -118,7 +135,7 @@ function createOllamaSpecialist({ freeMemory = freeMiB, request = fetch } = {}) 
     active = id;
     const close = () => { if (active === id) active = null; };
     try {
-      const state = await status();
+      const state = await status(signal);
       signal.throwIfAborted();
       if (state.state === 'disabled') throw new Error('专业附脑已关闭');
       if (state.state === 'offline') throw new Error('本地 Ollama 未就绪，请启动 Start-Qwen4.cmd');
@@ -151,25 +168,74 @@ function createOllamaSpecialist({ freeMemory = freeMiB, request = fetch } = {}) 
   return { open, status, get busy() { return !!active; } };
 }
 
-export function createBasaltSpecialist({ freeMemory = freeMiB, request = fetch } = {}) {
-  let active = null;
-  async function health() {
-    const r = await request(basaltBase + '/health', { signal: AbortSignal.timeout(2500), redirect: 'error' });
+export function createBasaltSpecialist({ freeMemory = gpuMemory, request = fetch } = {}) {
+  let active = null, waitingForMemory = false;
+  const minFree = bounded('BOETHOS_BASALT_MIN_FREE_MB', null, 0, 131072);
+  const coldWaitMs = bounded('BOETHOS_BASALT_WAIT_MS', 25000, 0, 120000);
+
+  async function memory(signal) {
+    const {freeMiB,totalMiB} = await probeMemory(freeMemory, signal);
+    // 5090 冷载峰值增量约 21000 MiB，另留 1 GiB。小卡由引擎卸载专家，
+    // 允许桌面与常驻服务占到 10 GiB，但至少保留整卡 1/4 的可用空间。
+    const coldMinFreeMiB = minFree ?? (totalMiB == null ? null
+      : Math.min(21000 + 1024, Math.max(Math.ceil(totalMiB / 4), totalMiB - 10240)));
+    const coldReady = coldMinFreeMiB === 0 ? true
+      : coldMinFreeMiB == null || freeMiB == null ? null : freeMiB >= coldMinFreeMiB;
+    return {freeMiB, totalMiB, coldMinFreeMiB, coldReady, coldWaitMs, waitingForMemory};
+  }
+  async function health(signal) {
+    const r = await request(basaltBase + '/health', { signal: probeSignal(signal, 2500), redirect: 'error' });
     if (!r.ok) throw new Error('Basalt HTTP ' + r.status);
     const j = await r.json();
     if (!j || j.service !== 'basalt') throw new Error('不是 Basalt 服务');
     return j;
   }
-  async function status() {
+  async function status(signal) {
     if (!cfg.enabled) return { backend:'basalt', state:'disabled', model:basaltModel };
-    const free = await freeMemory().catch(() => null);
-    const base = { backend:'basalt', model:basaltModel, freeMiB:free, reserveMiB:0, layers:0, loadMiB:0, cpuMoe:false, busy:!!active };
+    const base = { backend:'basalt', model:basaltModel, ...await memory(signal), reserveMiB:0, layers:0, loadMiB:0, cpuMoe:false, busy:!!active };
     try {
-      const h = await health();
+      const h = await health(signal);
       return { ...base, state: h.loaded ? 'loaded' : (h.loading ? 'loading' : 'sleep'), context: h.max_context || null };
     } catch { return { ...base, state:'offline' }; }
   }
-  async function open(signal = new AbortController().signal) {
+  async function requireHealth(signal) {
+    try { return await health(signal); } catch {
+      signal.throwIfAborted();
+      throw new Error('本地 Basalt 未就绪（' + basaltBase + '），请启动 Basalt 或检查 BOETHOS_BASALT_URL');
+    }
+  }
+  async function admitColdLoad(signal, onWait) {
+    const h = await requireHealth(signal);
+    if (h.loaded || h.loading || minFree === 0) return;
+    let mem = await memory(signal);
+    if (mem.coldReady === null && minFree === null) {
+      onWait?.('GPU 0 显存信息不可用，交由 Basalt 自行分配');
+      return;
+    }
+    if (mem.coldReady) return;
+    const describe = () => mem.freeMiB == null ? '无法读取 GPU 0 显存' : `显存不足：余 ${mem.freeMiB} MiB，需 ${mem.coldMinFreeMiB} MiB`;
+    if (coldWaitMs && mem.coldReady === false) {
+      waitingForMemory = true;
+      const deadline = AbortSignal.timeout(coldWaitMs);
+      const poll = AbortSignal.any([signal,deadline]);
+      try {
+        onWait?.(`${describe()}，等待 v3 休眠或释放显存（最多 ${coldWaitMs/1000} 秒）`);
+        while (true) {
+          await delay(1000, undefined, {signal:poll});
+          const current = await requireHealth(poll);
+          if (current.loaded || current.loading) return;
+          const next = await memory(poll);
+          if (next.coldReady) return;
+          if (next.coldReady !== null) mem = next;
+        }
+      } catch (e) {
+        signal.throwIfAborted();
+        if (!deadline.aborted) throw e;
+      } finally { waitingForMemory = false; }
+    }
+    throw new Error(`Basalt 冷加载暂停，${describe()}；请释放显存后重试或检查 BOETHOS_BASALT_MIN_FREE_MB`);
+  }
+  async function open(signal = new AbortController().signal, onWait) {
     if (active) throw new Error('Qwen4 正忙，单个重载任务完成后再试');
     const id = randomUUID();
     active = id;
@@ -177,7 +243,8 @@ export function createBasaltSpecialist({ freeMemory = freeMiB, request = fetch }
     try {
       if (!cfg.enabled) throw new Error('专业附脑已关闭');
       signal.throwIfAborted();
-      try { await health(); } catch { throw new Error('本地 Basalt 未就绪（' + basaltBase + '），请启动 Basalt 或检查 BOETHOS_BASALT_URL'); }
+      await admitColdLoad(signal, onWait);
+      signal.throwIfAborted();
       async function chat(messages, {schema, maxTokens = 4096, send, think = false} = {}) {
         signal.throwIfAborted();
         if (active !== id) throw new Error('专业会话已结束');
@@ -210,30 +277,48 @@ export function createBasaltSpecialist({ freeMemory = freeMiB, request = fetch }
   return { open, status, get busy() { return !!active; } };
 }
 
-export function createSpecialist({ freeMemory = freeMiB, request = fetch, backend } = {}) {
+export function createSpecialist({ freeMemory, request = fetch, backend } = {}) {
   const pref = String(backend || backendPref || 'auto').toLowerCase();
   const ollama = createOllamaSpecialist({ freeMemory, request });
   const basalt = createBasaltSpecialist({ freeMemory, request });
-  async function pick() {
+  let slot = null;
+  async function pick(signal) {
     if (pref === 'ollama') return 'ollama';
     if (pref === 'basalt') return 'basalt';
     // auto：Basalt 服务可达时优先用它，否则回退 Ollama（低显存模式）。
     try {
-      const st = await basalt.status();
+      const st = await basalt.status(signal);
       return st.state !== 'offline' && st.state !== 'disabled' ? 'basalt' : 'ollama';
     } catch { return 'ollama'; }
   }
   return {
     async status() {
-      const kind = await pick();
+      const kind = slot?.backend || await pick();
       const st = await (kind === 'basalt' ? basalt.status() : ollama.status());
-      return { ...st, backend: kind };
+      return { ...st, backend: kind, busy: !!slot };
     },
-    async open(signal) {
-      if (ollama.busy || basalt.busy) throw new Error('Qwen4 正忙，单个重载任务完成后再试');
-      const kind = await pick();
-      return (kind === 'basalt' ? basalt : ollama).open(signal);
+    async open(signal = new AbortController().signal, onWait) {
+      signal.throwIfAborted();
+      if (slot) throw new Error('Qwen4 正忙，单个重载任务完成后再试');
+      // 在首次 await 前占槽；探测期间后端可能上下线，不能分别依赖两个后端的 busy。
+      const owner = { backend: null };
+      slot = owner;
+      let session;
+      const close = () => {
+        if (slot !== owner) return;
+        signal.removeEventListener('abort', close);
+        session?.close();
+        slot = null;
+      };
+      try {
+        owner.backend = await pick(signal);
+        signal.throwIfAborted();
+        session = await (owner.backend === 'basalt' ? basalt : ollama).open(signal, onWait);
+        signal.throwIfAborted();
+        signal.addEventListener('abort', close, {once:true});
+        return { ...session, close };
+      } catch (e) { close(); throw e; }
     },
-    get busy() { return ollama.busy || basalt.busy; },
+    get busy() { return !!slot; },
   };
 }

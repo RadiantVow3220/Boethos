@@ -1,6 +1,6 @@
 {
   "name": "boethos",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "Local-first Windows work assistant: 4B brain + 0.8B hands",
@@ -8,6 +8,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "start": "node boethos-server.mjs",
+    "test": "node --test eval/doctor.test.mjs eval/i18n.test.mjs eval/workspace.test.mjs eval/brains.test.mjs eval/basalt.test.mjs eval/auxiliary.test.mjs eval/help.test.mjs eval/swarm.test.mjs eval/web-query.test.mjs eval/attachments.test.mjs eval/sheet-math.test.mjs eval/trusted-excel.test.mjs eval/evidence.test.mjs eval/stability.test.mjs eval/lifecycle.test.mjs",
     "eval": "node eval/run.mjs"
   }
 }

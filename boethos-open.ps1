@@ -17,7 +17,10 @@ if ($CheckOnly) {
 $basaltUrl = if ($env:BOETHOS_BASALT_URL) { $env:BOETHOS_BASALT_URL } else { 'http://127.0.0.1:8091' }
 $basaltPort = 8091
 try { $basaltUri = [uri]$basaltUrl; if ($basaltUri.Port -gt 0) { $basaltPort = $basaltUri.Port } } catch { }
-$ports = @(11711, 11710, 11714, 11434, 8787, $basaltPort) | Sort-Object -Unique
+$uiPort = if ($env:BOETHOS_PORT) { [int]$env:BOETHOS_PORT } else { 8787 }
+if ($uiPort -lt 1 -or $uiPort -gt 65535) { throw 'Invalid BOETHOS_PORT' }
+$uiUrl = "http://127.0.0.1:$uiPort"
+$ports = @(11711, 11710, 11714, 11434, $uiPort, $basaltPort) | Sort-Object -Unique
 $stateDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'boethos' } else { Join-Path $root 'tmp' }
 $statePath = Join-Path $stateDir 'lifecycle.json'
 
@@ -46,11 +49,11 @@ if ($before[11434] -eq 0) {
 }
 
 # 记录本次使用的端口进程（与旧记录合并，按 PID 去重；服务端退出时读取此文件停止服务）。
-# 11710/11711/11714/8787 是 boethos 自己的端口：即使启动前已在运行也纳入（例如上一次没清理干净、
+# 11710/11711/11714 是 boethos 的模型端口：即使启动前已在运行也纳入（例如上一次没清理干净、
 # 开机自启或快速双击启动器造成的竞态），保证关窗后不会留下 llama-server。
 # 11434 可能被其它应用共用，只记录本次由无到有启动的 Ollama。
 # Basalt（可选重载后端，默认端口 8091）同样只记录本次启动的进程；你自己先开的 Basalt 不会因关窗被杀。
-$adoptPorts = @(11711, 11710, 11714, 8787)
+$adoptPorts = @(11711, 11710, 11714)
 $owned = @()
 foreach ($p in $ports) {
   $cur = Get-PortPid $p
@@ -60,7 +63,7 @@ foreach ($p in $ports) {
     $owned += [pscustomobject]@{ pid = $cur; port = $p; name = if ($proc) { $proc.ProcessName } else { '' } }
   }
 }
-$startedUi = ($before[8787] -eq 0) -and ((Get-PortPid 8787) -ne 0)
+$startedUi = ($before[$uiPort] -eq 0) -and ((Get-PortPid $uiPort) -ne 0)
 
 function Stop-Owned {
   foreach ($o in $owned) {
@@ -102,12 +105,12 @@ if (-not (Test-Path $edge)) {
   }
 }
 
-Start-Process -FilePath $edge -ArgumentList "--app=http://127.0.0.1:8787", "--window-size=1360,900"
+Start-Process -FilePath $edge -ArgumentList "--app=$uiUrl", "--window-size=1360,900"
 
 # 确认界面至少连上过一次；之后由服务端在最后一个界面断开后清理本次启动的服务。
 for ($i = 0; $i -lt 60; $i++) {
   try {
-    $st = Invoke-RestMethod 'http://127.0.0.1:8787/api/ui/status' -TimeoutSec 2
+    $st = Invoke-RestMethod "$uiUrl/api/ui/status" -TimeoutSec 2
     if ($st -and $st.active -gt 0) { exit 0 }
   } catch { }
   Start-Sleep -Milliseconds 500
