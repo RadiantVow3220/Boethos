@@ -8,7 +8,8 @@ $handsModel = $env:BOETHOS_HANDS_MODEL; if (-not $handsModel) { $handsModel = 'D
 $llamaPort = 11711
 $tunedPort = 11714
 $handsPort = 11710
-$uiPort = 8787
+$uiPort = if ($env:BOETHOS_PORT) { [int]$env:BOETHOS_PORT } else { 8787 }
+if ($uiPort -lt 1 -or $uiPort -gt 65535) { throw 'Invalid BOETHOS_PORT' }
 
 # 重载（Qwen4）低显存默认：让 Ollama 的 llama.cpp runner 把 MoE 专家权重放系统内存，
 # 显存只放注意力/共享层与 KV。runner 与 boethos-server 都继承这里的变量；BOETHOS_QWEN4_CPU_MOE=0 可关闭。

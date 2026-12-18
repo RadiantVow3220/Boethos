@@ -26,6 +26,7 @@ import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { getApp, setApp, getRecipe, setRecipe, logEvent, setMemory } from './agent-db.mjs';
 import { getWorkspace, VL_URL } from './boethos-config.mjs';
+import { sameTarget } from './file-evidence.mjs';
 import { searchWeb, fetchPage } from './web-search.mjs';
 import { getMachineInfo } from './machine-info.mjs';
 
@@ -721,7 +722,8 @@ function parseWriteArg(arg) {
   if (arg && typeof arg === 'object' && !Array.isArray(arg)) {
     const p = typeof arg.path === 'string' ? arg.path : typeof arg.file === 'string' ? arg.file : '';
     const c = typeof arg.content === 'string' ? arg.content : typeof arg.text === 'string' ? arg.text : '';
-    if (p) return { path: p, content: String(c) };
+    if (p && (typeof arg.content === 'string' || typeof arg.text === 'string')) return { path: p, content: c };
+    return null;
   }
   const raw = argText(arg);
   if (!raw.trim()) return null;
@@ -730,15 +732,9 @@ function parseWriteArg(arg) {
   if (trimmed.startsWith('{')) {
     try {
       const o = JSON.parse(trimmed);
-      if (o && typeof o === 'object' && typeof o.path === 'string') {
-        return {
-          path: o.path,
-          content: typeof o.content === 'string' ? o.content : String(o.content == null ? '' : o.content),
-        };
-      }
-    } catch {
-      /* 不是 JSON，继续按行拆分 */
-    }
+      if (typeof o?.path === 'string' && typeof o.content === 'string') return { path:o.path, content:o.content };
+    } catch { /* 拒绝不完整的结构化参数。 */ }
+    return null;
   }
 
   const nl = raw.indexOf('\n');
@@ -773,6 +769,27 @@ function parseTwoPaths(arg) {
   const parts = s.split(/\s+/).map((x) => x.replace(/^["']|["']$/g, '')).filter(Boolean);
   if (parts.length === 2) return { from: parts[0], to: parts[1] };
   return null;
+}
+
+// 校验与实际写入共用参数解析器；确认框展示规范化的路径和完整正文。
+export function prepareFileCall(tool, arg, intent) {
+  if (intent && intent.tool !== tool) throw new Error('文件动作与当前请求不一致');
+  if (tool === 'write_file') {
+    const parsed = parseWriteArg(arg);
+    if (!parsed?.path?.trim() || !parsed.content.trim()) throw new Error('缺少路径或正文，请提供 {"path":"目标文件","content":"完整正文"}');
+    if (parsed.content.includes('\0') || Buffer.byteLength(parsed.content) > LIMIT.file) throw new Error('正文无效或超过文件大小上限');
+    if (!sameTarget(intent,parsed.path)) throw new Error('写入目标与请求中的路径不一致');
+    const target = resolveAiPath(parsed.path);
+    return JSON.stringify({path:target,content:parsed.content});
+  }
+  const raw = typeof arg === 'object' ? JSON.stringify(arg) : String(arg || '');
+  if (!/->|=>|→|\||\n/.test(raw) && !raw.trim().startsWith('{')) throw new Error('缺少完整的源和目标路径，请用 源路径 -> 目标路径');
+  const pair = parseTwoPaths(raw);
+  if (!pair?.from?.trim() || !pair.to?.trim()) throw new Error('必须提供源路径和目标路径');
+  const from = resolveAiPath(pair.from), to = resolveAiPath(pair.to);
+  if (from.toLowerCase()===to.toLowerCase()) throw new Error('源和目标不能相同');
+  if (intent?.pair && (from.toLowerCase()!==resolveAiPath(intent.pair[0]).toLowerCase() || to.toLowerCase()!==resolveAiPath(intent.pair[1]).toLowerCase())) throw new Error('源或目标与用户指定的路径不一致');
+  return `${from} -> ${to}`;
 }
 
 function hasWildcard(s) {
@@ -825,6 +842,11 @@ async function transferPath(arg, mode) {
       } else {
         fs.copyFileSync(src, dst);
       }
+      if (!fs.existsSync(dst) || (mode === 'move' ? fs.existsSync(src) : !fs.existsSync(src))) throw new Error('源或目标状态核验失败');
+      if (mode === 'copy' && fs.statSync(src).isFile()) {
+        const size = fs.statSync(src).size;
+        if (size!==fs.statSync(dst).size || (size<=LIMIT.file && !fs.readFileSync(src).equals(fs.readFileSync(dst)))) throw new Error('副本核对不一致');
+      }
       moved.push(src + ' → ' + dst);
     } catch (e) {
       errors.push(path.basename(src) + '（' + e.message + '，可能被占用）');
@@ -833,8 +855,8 @@ async function transferPath(arg, mode) {
   if (errors.length) {
     return failText(label + '部分失败：已' + label + ' ' + moved.length + ' 个，失败：' + errors.join('; '));
   }
-  if (moved.length === 1 && !treatAsDir) return okText('已' + label + '：' + moved[0]);
-  return okText('已' + label + ' ' + moved.length + ' 个文件 → ' + (treatAsDir ? to : path.dirname(moved[0])));
+  const detail = moved.length === 1 && !treatAsDir ? '：' + moved[0] : ' ' + moved.length + ' 个文件 → ' + to;
+  return { ...okText('已' + label + detail + '（已核对源与目标状态）'), verified:true };
 }
 
 async function toolMoveFile(arg) {
@@ -878,6 +900,7 @@ async function toolOrganizeFiles(arg) {
     if (fs.existsSync(target)) { errors.push(n + '（目标已存在）'); continue; }
     try {
       fs.renameSync(path.join(src, n), target);
+      if (fs.existsSync(path.join(src,n)) || !fs.statSync(target).isFile()) throw new Error('归档后源或目标状态不符');
       moved.push(n + '→' + bucket);
     } catch (e) {
       errors.push(n + '（' + e.message + '，可能被占用）');
@@ -885,8 +908,8 @@ async function toolOrganizeFiles(arg) {
   }
   const summary = moved.length ? '已归档 ' + moved.length + ' 个文件：' + moved.join('，') : '没有文件被移动';
   if (errors.length) return failText(summary + '；失败：' + errors.join('; '));
-  if (!files.length) return okText('源目录为空，没有需要归档的文件：' + src);
-  return okText(summary + ' → ' + dst);
+  if (!files.length) return { ...okText('源目录为空，没有需要归档的文件：' + src), verified:true };
+  return { ...okText(summary + ' → ' + dst + '（已核对源与目标状态）'), verified:true };
 }
 
 async function toolCopyFile(arg) {
@@ -922,19 +945,17 @@ async function toolWriteFile(arg, snapshots) {
     if (!realDir || !isInsideAi(realDir) || isSecretsPath(realDir)) {
       throw new Error('目标目录解析后不在工作区内');
     }
-    if (snapshots && existed) {
-      const previous = snapshots.get(p.toLowerCase());
-      if (!previous || !previous.equals(fs.readFileSync(p))) return failText('未完整读取、文件超过 6000 字符或已被改动，不覆盖');
+    const previous = snapshots?.get(p.toLowerCase());
+    if (snapshots && (previous || existed) && (!existed || !previous || !previous.equals(fs.readFileSync(p)))) {
+      return failText('未完整读取、文件超过 6000 字符或已被改动，不覆盖');
     }
     fs.writeFileSync(p, content, { encoding: 'utf8', flag: snapshots && !existed ? 'wx' : 'w' });
-    if (snapshots) {
-      snapshots.delete(p.toLowerCase());
-      if (fs.readFileSync(p, 'utf8') !== content) return failText('写入后内容核对不一致');
-    }
+    snapshots?.delete(p.toLowerCase());
+    if (!fs.readFileSync(p).equals(Buffer.from(content,'utf8'))) return failText('写入后回读内容核对不一致');
   } catch (e) {
     return failText('写入失败：' + e.message);
   }
-  return okText(`${existed ? '已覆盖' : '已创建'}：${p}（${bytes} 字节，UTF-8）`);
+  return { ...okText(`${existed ? '已覆盖' : '已创建'}：${p}（${bytes} 字节，UTF-8；已回读核对）`), verified: true };
 }
 
 // ---------------------------------------------------------------- shell

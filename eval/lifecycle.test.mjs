@@ -7,9 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { fileURLToPath } from 'node:url';
+import { startServer } from './server-fixture.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function waitFor(fn, timeoutMs = 8000, stepMs = 100) {
@@ -27,25 +26,6 @@ async function waitFor(fn, timeoutMs = 8000, stepMs = 100) {
 
 function stateFile() {
   return path.join(os.tmpdir(), `boethos-lifecycle-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
-}
-
-async function startServer({ port, env = {} }) {
-  const proc = spawn(process.execPath, ['boethos-server.mjs'], {
-    cwd: ROOT,
-    env: { ...process.env, BOETHOS_PORT: String(port), ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
-  let logs = '';
-  proc.stdout.on('data', (d) => { logs += d; });
-  proc.stderr.on('data', (d) => { logs += d; });
-  const exited = new Promise((resolve) => proc.once('exit', (code, signal) => resolve({ code, signal })));
-  await waitFor(async () => {
-    if (proc.exitCode !== null) throw new Error('server exited early: ' + logs.slice(-500));
-    const r = await fetch(`http://127.0.0.1:${port}/api/health`);
-    return r.ok;
-  }, 10000);
-  return { proc, exited, logs: () => logs };
 }
 
 function killTree(proc) {
@@ -71,7 +51,7 @@ async function uiStatus(port) {
   return r.json();
 }
 
-test('lifecycle: closing the last UI connection stops the server and owned processes after grace', { timeout: 20000 }, async () => {
+test('lifecycle: closing the last UI connection stops the server and owned processes after grace', { timeout: 20000 }, async (t) => {
   const port = 19000 + Math.floor(Math.random() * 500);
   const state = stateFile();
   // 模拟 boethos-open.ps1 记录的附属服务（用它代替真实 llama-server / Ollama）
@@ -81,7 +61,7 @@ test('lifecycle: closing the last UI connection stops the server and owned proce
   let server;
   let sse;
   try {
-    server = await startServer({ port, env: { BOETHOS_LIFECYCLE: '1', BOETHOS_LIFECYCLE_STATE: state, BOETHOS_LIFECYCLE_GRACE_MS: '700' } });
+    server = await startServer(t, { port, env: { BOETHOS_LIFECYCLE: '1', BOETHOS_LIFECYCLE_STATE: state, BOETHOS_LIFECYCLE_GRACE_MS: '700' } });
     sse = await connectSse(port);
     await waitFor(async () => (await uiStatus(port)).active === 1, 3000);
     const st = await uiStatus(port);
@@ -106,14 +86,14 @@ test('lifecycle: closing the last UI connection stops the server and owned proce
   }
 });
 
-test('lifecycle: a reconnect within grace (page reload) cancels shutdown', { timeout: 20000 }, async () => {
+test('lifecycle: a reconnect within grace (page reload) cancels shutdown', { timeout: 20000 }, async (t) => {
   const port = 19500 + Math.floor(Math.random() * 400);
   const state = path.join(os.tmpdir(), `boethos-lifecycle-none-${process.pid}-${Date.now()}.json`);
   let server;
   let sse1;
   let sse2;
   try {
-    server = await startServer({ port, env: { BOETHOS_LIFECYCLE: '1', BOETHOS_LIFECYCLE_STATE: state, BOETHOS_LIFECYCLE_GRACE_MS: '1200' } });
+    server = await startServer(t, { port, env: { BOETHOS_LIFECYCLE: '1', BOETHOS_LIFECYCLE_STATE: state, BOETHOS_LIFECYCLE_GRACE_MS: '1200' } });
     sse1 = await connectSse(port);
     await waitFor(async () => (await uiStatus(port)).active === 1, 3000);
     sse1.req.destroy();
@@ -137,12 +117,12 @@ test('lifecycle: a reconnect within grace (page reload) cancels shutdown', { tim
   }
 });
 
-test('manual server (lifecycle disabled) stays alive after UI closes', { timeout: 20000 }, async () => {
+test('manual server (lifecycle disabled) stays alive after UI closes', { timeout: 20000 }, async (t) => {
   const port = 19950 + Math.floor(Math.random() * 40);
   let server;
   let sse;
   try {
-    server = await startServer({ port, env: { BOETHOS_LIFECYCLE: '', BOETHOS_LIFECYCLE_GRACE_MS: '500' } });
+    server = await startServer(t, { port, env: { BOETHOS_LIFECYCLE: '', BOETHOS_LIFECYCLE_GRACE_MS: '500' } });
     sse = await connectSse(port);
     await waitFor(async () => (await uiStatus(port)).active === 1, 3000);
     assert.equal((await uiStatus(port)).lifecycle, false);

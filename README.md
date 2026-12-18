@@ -65,7 +65,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 
 **界面语言**：设置（右上角齿轮）→ 界面语言 → `简体中文` / `English`。切换后页面自动重新加载；只翻译界面控件/标签，不翻译对话正文、模型回复、工具参数/摘要。也可以用 `http://127.0.0.1:8787/?lang=en` 临时预览英文界面。
 
-**关闭与退出**：通过 `boethos.lnk` / `boethos-ui.cmd` 启动时，关闭最后一个应用窗口约 8 秒后，boethos 的本地服务（4B / 0.8B / tuned 的 `llama-server`、`boethos-server`，以及本次启动的 Ollama）会自动停止并退出；刷新页面或切换界面语言不会触发退出。直接手动运行 `node boethos-server.mjs` 且不经过启动器打开界面时，服务保持常驻，需自行结束。
+**关闭与退出**：通过 `boethos.lnk` / `boethos-ui.cmd` 启动时，关闭最后一个应用窗口后等待约 8 秒；若有后台任务正在执行或已到运行时间，则继续处理并在完成后再次检查。空闲后，boethos 的本地服务（4B / 0.8B / tuned 的 `llama-server`、`boethos-server`，以及本次启动的 Ollama）会自动停止并退出；刷新页面或切换界面语言不会触发退出。直接手动运行 `node boethos-server.mjs` 且不经过启动器打开界面时，服务保持常驻，需自行结束。
 
 环境变量：
 
@@ -78,12 +78,21 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 | `BOETHOS_HANDS_URL` | `http://127.0.0.1:11710/v1/chat/completions` |
 | `BOETHOS_THINKING` | 关（设 `1` 开启） |
 
-**工作区与权限**：右上角设置（齿轮）→ **工作区**。可以直接输入绝对路径，或点 **浏览…** 打开 Windows 文件夹选择框；**应用** 后立即生效并保存（`<仓库>\tmp\workspace.json`），下次启动沿用；**恢复默认** 回到 `D:\AI`。`GET /api/workspace`、`POST /api/workspace`（`{path}`）和 `POST /api/workspace/pick` 是同一功能的 API。
+**工作区与权限**：右上角设置（齿轮）→ **工作区**。可以直接输入绝对路径，或点 **浏览…** 打开 Windows 文件夹选择框；没有任务正在执行时，点 **应用** 后立即生效并保存（`<仓库>\tmp\workspace.json`），下次启动沿用；**恢复默认** 回到 `D:\AI`。`GET /api/workspace`、`POST /api/workspace`（`{path}`）和 `POST /api/workspace/pick` 是同一功能的 API。
 
 - 工作区决定 `read_file` / `write_file` / `move_file` / `copy_file` / `office_read` / `open_folder`、白名单 PowerShell 路径守卫、`run_command` 默认 cwd、Coding 工具包的项目根（当仓库不在工作区时默认项目根=工作区）以及网页截图输出目录的边界；**不存在“只读 D:\AI”的限制**，切换后旧工作区立即被拒绝。
 - 不能选择磁盘根（`C:\`、`D:\`）、Windows/Program Files 等系统目录，也不能选择 `.secrets` 目录或其内部；工作区内的 `.secrets` 仍永久禁访。
 - 系统级动作（打开应用、键鼠、Outlook/邮件、网页搜索）不受工作区限制。
 - 显式设置 `BOETHOS_WORKSPACE` 环境变量时优先于设置页保存的值（适合脚本/测试）；普通启动不设置它即可使用设置页保存的工作区。
+
+## 0.1.2–0.1.3：本地附件、可信表格、确认与后台任务
+
+- **添加附件**：聊天框选择 UTF-8 文本、Markdown、CSV、JSON、常见源码、DOCX / XLSX / PPTX 或 PNG / JPEG / WebP。仅支持从本机打开的同源 `/api/chat` 和本机模型。Office 需要 PATH 中有 Python 3，使用标准库在内存中提取正文；图片需要 `BOETHOS_VL_URL` 指向可用的本机视觉服务（默认端口 11716），回答依据图片转录与描述，不是原图直接输入主脑。解析失败会说明原因，不会只拿文件名作答。
+- **可信 Excel 计算**：上传单个 `.xlsx` 后，若问题能完整解释为“单张明细表 + 等值条件 + 数值列合计/记录计数”（例如「只用“实收”表，品名=蓝盒且状态=合格的数量合计是多少？仅输出合计的整数」），由 `sheet-math.mjs` 直接按工作簿明细精确计算并交付结果，**不调用模型猜数字**；十进制定点求和不丢精度。必须明确指定表名/列名，条件只能是与/且连接的等值；公式缓存值、带格式文本、缺数、截断附件、合计行、重复表头、歧义筛选都会被明确拒绝为“无法精确计算”，不会给出部分结果。仅适用于单个工作簿的简单合计/计数，其他分析、多表或语义问题仍交给模型；不执行宏，也不重算公式。
+- 每轮最多 8 件，单件 4 MiB、合计 8 MiB；最多提取 6000 字符（含文件名等），TRACE 标出各文件读取量及截断。Office 不会执行宏或重算公式，不保留原始版式。仅本轮作为分析资料，不调用操作工具、联网搜索或顾问。原始文件和提取原文不写入聊天历史，文件名及模型回答仍会保存；追问需要原文时请重新添加。API 使用顶层 `attachments: [{name, data}]`（`data` 为纯 Base64，不带 Data URL 前缀）。
+- **确认与显示**：所有前台模型共用同一个确认框；关掉流式输出后，正文一次显示，TRACE 和确认框仍实时可用。更改 `BOETHOS_PORT` 后，启动器和界面使用相同端口；设置页的 API 端点留空即可。
+- **工作区**：执行中的任务会暂时禁止切换工作区。排队任务记录提交时的目录，执行时若不一致会进入 `BLOCKED`，在 JOBS 查看结果，切回原目录后点「重试」。升级前未记录工作区的待执行任务需要重新提交。未来定时任务不会让服务一直驻留。
+- **离线回归**：在仓库根运行 `npm test`。服务测试使用临时目录、独立数据库和本机模拟模型，不会恢复你的任务。与需要真实模型的 `npm run eval` 不同。
 
 ## 4B 主脑和可选附脑
 
@@ -144,7 +153,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 
 输入框工具栏新增 **Auto Computer Use `beta`** 复选框。勾选后 4B（以及非 coding 专业会话）知道它可以看屏幕并用鼠标/键盘控制电脑，会**自主判断**何时使用（只在必须操作图形界面、普通工具无法完成时）；每次点击会先截图、在桌面显示可见的虚拟鼠标（箭头+点击涟漪）、再真实点击并截点击后图，前后截图进入 TRACE（`shots/acu/`）。**不勾选时不会暴露或使用任何键鼠自动化工具**。`computer_plan` 调用 3 个 0.8B 手脚并行分析屏幕（定位/下一步/核对）；0.8B 服务已配置 `--parallel 3`。详见 [docs/AUTO-COMPUTER-USE.md](docs/AUTO-COMPUTER-USE.md)。
 
-- 测试：`node --test eval/acu.test.mjs eval/hands.test.mjs eval/virtual-click.test.mjs`；后台任务强制关闭 ACU；限制：仅主屏、暂无急停/拖拽/滚动。
+- 测试：`node --test eval/acu.test.mjs eval/hands.test.mjs eval/virtual-click.test.mjs`；后台任务强制关闭 ACU；限制：仅主屏、暂无急停/拖拽。
 
 ## 架构
 

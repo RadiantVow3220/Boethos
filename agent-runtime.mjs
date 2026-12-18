@@ -107,6 +107,10 @@ export function updateTask(taskId, patch = {}) {
   return getTask(taskId);
 }
 
+export function hasReadyTask() {
+  return !!db.prepare(`SELECT 1 FROM tasks WHERE status = 'queued' AND (not_before IS NULL OR not_before <= ?) LIMIT 1`).get(now());
+}
+
 export function claimNextTask() {
   const ts = now();
   const row = db.prepare(`SELECT * FROM tasks WHERE status = 'queued' AND (not_before IS NULL OR not_before <= ?)
@@ -125,7 +129,7 @@ export function cancelTask(taskId) {
 }
 
 export function retryTask(taskId) {
-  const r = db.prepare(`UPDATE tasks SET status = 'queued', error = '', ended_at = NULL, not_before = NULL, updated_at = ?
+  const r = db.prepare(`UPDATE tasks SET status = 'queued', error = '', result = NULL, started_at = NULL, ended_at = NULL, not_before = NULL, updated_at = ?
     WHERE id = ? AND status IN ('failed','cancelled','blocked')`).run(now(), String(taskId || ''));
   return r.changes > 0;
 }

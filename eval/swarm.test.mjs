@@ -106,7 +106,8 @@ test('swarm：0.8B 与 4B 备份都失败时给出明确的分片错误', async 
   });
 });
 
-after(() => {
+after(async () => {
   globalThis.fetch = originalFetch;
-  try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { if (!['EPERM', 'EBUSY'].includes(e.code)) throw e; }
+  (await import(pathToFileURL(path.join(dir, 'agent-db.mjs')).href)).closeDatabase();
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 });

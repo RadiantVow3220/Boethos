@@ -12,20 +12,25 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: syntax check
         run: |
           node --check agent-core.mjs
           node --check agent-tools.mjs
           node --check agent-db.mjs
           node --check agent-jobs.mjs
+          node --check attachments.mjs
           node --check boethos-config.mjs
           node --check boethos-server.mjs
           node --check doctor.mjs
+          node --check file-evidence.mjs
+          node --check sheet-math.mjs
           node --check tool-registry.mjs
           node --check eval/run.mjs
-      - name: unit tests (doctor + i18n + workspace)
-        run: |
-          node --test eval/doctor.test.mjs eval/i18n.test.mjs eval/workspace.test.mjs
+      - name: offline unit and integration tests
+        run: npm test
       - name: eval (needs local models, skipped on hosted runner)
         if: ${{ vars.BOETHOS_EVAL_URL != '' }}
         run: node eval/run.mjs --url ${{ vars.BOETHOS_EVAL_URL }}

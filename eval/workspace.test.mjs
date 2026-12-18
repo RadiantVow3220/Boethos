@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const rawTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'boethos-workspace-test-'));
 // Windows CI 的 %TEMP% 可能带 8.3 短名（RUNNER~1）；配置层会存 realpath，测试路径必须与之一致。
@@ -17,8 +18,13 @@ delete process.env.BOETHOS_PROJECT_ROOT;
 process.env.BOETHOS_WORKSPACE = initial;
 process.env.BOETHOS_WORKSPACE_STATE = path.join(tmp, 'workspace-state.json');
 // 必须在设置环境变量之后导入配置（模块加载时决定工作区）。
-const cfg = await import('../boethos-config.mjs');
-const tools = await import('../agent-tools.mjs');
+// agent-tools 初始化时会打开 SQLite，始终使用独立的仓库副本。
+const root = fileURLToPath(new URL('../', import.meta.url));
+for (const f of fs.readdirSync(root).filter(f => f.endsWith('.mjs'))) fs.copyFileSync(path.join(root,f), path.join(tmp,f));
+const local = file => pathToFileURL(path.join(tmp,file)).href;
+const cfg = await import(local('boethos-config.mjs'));
+const tools = await import(local('agent-tools.mjs'));
+const { closeDatabase } = await import(local('agent-db.mjs'));
 
 test('validateWorkspace 拒绝磁盘根 / .secrets / 文件，接受普通文件夹', { skip: process.platform !== 'win32' }, () => {
   assert.equal(cfg.validateWorkspace(initial), fs.realpathSync.native(initial));
@@ -59,7 +65,7 @@ test('切换工作区后默认项目根跟随工作区', { skip: process.platfor
     const wsA = path.join(tmp, 'ws-project');
     fs.mkdirSync(wsA, { recursive: true });
     cfg.setWorkspace(wsA, { persist: false });
-    const { resolveProjectRoot } = await import('../tool-registry.mjs');
+    const { resolveProjectRoot } = await import(local('tool-registry.mjs'));
     assert.equal(resolveProjectRoot({ goal: '', options: {} }), fs.realpathSync.native(wsA));
   } finally {
     cfg.setWorkspace(initial, { persist: false });
@@ -81,5 +87,6 @@ after(() => {
   if (!oldWorkspace) delete process.env.BOETHOS_WORKSPACE;
   if (oldState) process.env.BOETHOS_WORKSPACE_STATE = oldState; else delete process.env.BOETHOS_WORKSPACE_STATE;
   if (oldProjectRoot) process.env.BOETHOS_PROJECT_ROOT = oldProjectRoot; else delete process.env.BOETHOS_PROJECT_ROOT;
-  fs.rmSync(tmp, { recursive: true, force: true });
+  closeDatabase();
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
 });
