@@ -523,21 +523,21 @@ function resolveAiPath(input, opts = {}) {
   const ws = getWorkspace();
   let abs = path.win32.isAbsolute(raw) ? raw : path.win32.join(ws, raw);
   abs = path.win32.normalize(abs);
-  if (!isInsideAi(abs)) throw new Error('路径必须在工作区（' + ws + '）内：' + abs);
-  if (isSecretsPath(abs)) throw new Error('禁止访问工作区 .secrets 目录');
 
-  // 已存在就解析真身；写新文件则解析父目录，挡住 junction/符号链接逃逸。
+  // 先解析真身：Windows 8.3 短名（如 RUNNER~1）、junction 与长文件名都可能与工作区字符串不同。
+  // 路径存在就解析本身；写新文件则解析父目录，挡住 junction/符号链接逃逸。
   let real = realpath(abs);
   if (!real) {
     const parent = path.win32.dirname(abs);
     const realParent = realpath(parent);
     if (realParent) real = path.win32.join(realParent, path.win32.basename(abs));
   }
+  if (isSecretsPath(abs) || (real && isSecretsPath(real))) throw new Error('禁止访问工作区 .secrets 目录');
   if (real) {
-    if (!isInsideAi(real)) throw new Error('路径解析后超出工作区（符号链接）：' + real);
-    if (isSecretsPath(real)) throw new Error('禁止访问工作区 .secrets 目录');
+    if (!isInsideAi(real)) throw new Error('路径必须在工作区（' + ws + '）内：' + real);
     return real;
   }
+  if (!isInsideAi(abs)) throw new Error('路径必须在工作区（' + ws + '）内：' + abs);
   // 文件不存在时返回 normalize 后的路径，由调用方给出更友好的 ENOENT 提示。
   return abs;
 }
