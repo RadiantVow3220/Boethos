@@ -14,7 +14,7 @@ function fixture(t, actions = []) {
   }});
 }
 async function ask(s,goal,options={},approve=()=>false,attachments) {
-  const res = await s.post('/api/chat',{messages:[{role:'user',content:goal}],options:{brain:'deep',mode:'work',permission:'full',autoHelp:false,...options},attachments});
+  const res = await s.post('/api/chat',{messages:[{role:'user',content:goal}],options:{brain:'normal',mode:'work',permission:'full',autoHelp:false,...options},attachments});
   const out = {answer:'',trace:[],asked:[]};
   let buf = '';
   for await (const piece of res.body.pipeThrough(new TextDecoderStream())) {
@@ -33,7 +33,7 @@ const read = arg=>({tool:'read_file',arg});
 const write = arg=>({tool:'write_file',arg});
 const receipt = r => r.trace.findLast(e=>e.name==='交付');
 
-test('重载读后提前 done：仅对明确、唯一、同文件的替换请求补写，确认、回读并保留 BOM 和 CRLF', async t => {
+test('读后提前 done：仅对明确、唯一、同文件的替换请求补写，确认、回读并保留 BOM 和 CRLF', async t => {
   const s = await fixture(t,[read('note.txt')]);
   const p = path.join(s.a,'note.txt'); fs.writeFileSync(p,'﻿旧版票据：AC-301\r\n第二行\r\n');
   const r = await ask(s,`先读取 ${p}，再将其中的“旧版”替换成“新版”，其他字符不变，写回原文件。`,{},e=>e.tool==='write_file');
@@ -98,10 +98,12 @@ test('后台无确认人：写入被阻塞而非显示成功',async t=>{
   assert.equal(end.status,'blocked');assert.doesNotMatch(end.result.answer,/已写回|FAKE/);assert.equal(fs.existsSync(path.join(s.a,'a.txt')),false);
 });
 
-test('重载自适应思考仅对适用任务开启，用户显式 off 仍然生效',async t=>{
+test('自适应思考仅对适用任务开启，用户显式 off 仍然生效',async t=>{
   const s=await fixture(t);
   for(const [thinking,prompt,effort] of [['auto','按条件求和并核对总金额','high'],['off','按条件求和并核对总金额','none'],['auto','你好','none']]){
     await ask(s,prompt,{agent:false,mode:'chat',thinking});
-    assert.equal(s.requests.at(-1).reasoning_effort,effort);
+    const q = s.requests.at(-1);
+    const actual = q.reasoning_effort ?? (q.chat_template_kwargs?.enable_thinking ? 'high' : 'none');
+    assert.equal(actual,effort);
   }
 });
